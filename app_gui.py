@@ -51,19 +51,29 @@ if cfg["stop_calc"]:
 res = st.session_state.calc_result
 
 # Se è presente un risultato attivo, mostra i parametri e la struttura del risultato
-# a meno che l'utente non abbia modificato esplicitamente lo SMILES nella sidebar
-if res is not None and (not cfg["smiles"] or cfg["smiles"] == res.smiles):
+# a meno che l'utente non abbia modificato esplicitamente lo SMILES o la modalità nella sidebar
+if (
+    res is not None
+    and getattr(res, "calculation_mode", "search") == cfg["calc_mode"]
+    and (not cfg["smiles"] or cfg["smiles"] == res.smiles)
+):
     header_smiles = res.smiles
     header_method = res.method
     header_basis = res.basis
     header_solvent = res.solvent if res.solvent else "Gas / Vuoto"
     header_ff = res.force_field
+    header_mode = getattr(res, "calculation_mode", "search")
+    header_direct_count = len(res.conformers)
+    header_direct_src = "list" if header_direct_count > 1 else "single"
 else:
     header_smiles = cfg["smiles"]
     header_method = cfg["method"]
     header_basis = cfg["basis"]
     header_solvent = cfg["solv_choice"] if cfg["solvent_val"] else "Gas / Vuoto"
     header_ff = cfg["ff_choice"]
+    header_mode = cfg["calc_mode"]
+    header_direct_src = cfg["direct_input_source"]
+    header_direct_count = len(cfg["direct_smiles_entries"]) if header_direct_src == "list" else (1 if header_smiles else 0)
 
 render_molecule_header(
     smiles=header_smiles,
@@ -71,10 +81,16 @@ render_molecule_header(
     basis=header_basis,
     solvent=header_solvent,
     ff=header_ff,
-    profile_name=cfg["profile_choice"]
+    profile_name=cfg["profile_choice"],
+    calc_mode=header_mode,
+    direct_count=header_direct_count,
+    direct_input_source=header_direct_src
 )
 
-render_ketcher_editor()
+render_ketcher_editor(
+    calc_mode=cfg["calc_mode"],
+    direct_input_source=cfg["direct_input_source"]
+)
 
 
 # ==============================================================================

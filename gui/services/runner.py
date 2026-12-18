@@ -3,6 +3,7 @@
 import os
 import re
 import sys
+import json
 import subprocess
 from datetime import datetime
 from typing import Dict, Any
@@ -12,8 +13,19 @@ from energyinator.models import CalculationResult
 
 def run_calculation_job(cfg: Dict[str, Any]):
     """Launches the CLI calculation in an isolated subprocess with live progress parsing and abort capability."""
+    calc_mode = cfg.get("calc_mode", "search")
+    direct_input_source = cfg.get("direct_input_source", "single")
     smiles = cfg["smiles"]
-    if not smiles:
+
+    if calc_mode == "direct" and direct_input_source == "list":
+        entries = cfg.get("direct_smiles_entries") or []
+        invalid_lines = cfg.get("direct_invalid_lines") or []
+        if not entries:
+            st.error("Inserire almeno uno SMILES valido nella lista conformeri prima di avviare il calcolo.")
+            return
+        if invalid_lines:
+            st.warning(f"Attenzione: {len(invalid_lines)} riga/e non valida/e nella lista verranno ignorate.")
+    elif not smiles:
         st.error("Inserire una stringa SMILES valida prima di avviare il calcolo.")
         return
 
@@ -22,33 +34,67 @@ def run_calculation_job(cfg: Dict[str, Any]):
     run_output_dir = os.path.join(script_dir, "output", f"result_{timestamp}")
     os.makedirs(run_output_dir, exist_ok=True)
 
-    cmd = [
-        sys.executable, "-m", "energyinator.cli",
-        smiles,
-        "-n", str(cfg["n_confs"]),
-        "-r", str(cfg["rmsd_thresh"]),
-        "--post-dft-rmsd", str(cfg["post_rmsd"]),
-        "--ff", cfg["ff_choice"],
-        "-w", str(cfg["energy_window"] if cfg["enable_window"] else 0.0),
-        "-m", cfg["method"],
-        "-b", cfg["basis"],
-        "-t", str(cfg["threads"]),
-        "--memory", cfg["memory"],
-        "--temp", str(cfg["temp_k"]),
-        "-o", run_output_dir
-    ]
-    if cfg["limit_top_n"] and cfg["top_n_val"]:
-        cmd.extend(["--top-n", str(int(cfg["top_n_val"]))])
+    cmd = [sys.executable, "-m", "energyinator.cli"]
+
+    if calc_mode == "direct":
+        cmd.append("--direct")
+        if direct_input_source == "list":
+            direct_list_path = os.path.join(run_output_dir, "direct_inputs.json")
+            payload = [{"smiles": smi, "label": lbl} for smi, lbl in cfg["direct_smiles_entries"]]
+            with open(direct_list_path, "w", encoding="utf-8") as f:
+                json.dump(payload, f, indent=2)
+            cmd.extend(["--direct-list-file", direct_list_path])
+        else:
+            single_lbl = (cfg.get("direct_single_label") or "").strip()
+            if single_lbl:
+                direct_list_path = os.path.join(run_output_dir, "direct_inputs.json")
+                with open(direct_list_path, "w", encoding="utf-8") as f:
+                    json.dump([{"smiles": smiles, "label": single_lbl}], f, indent=2)
+                cmd.extend(["--direct-list-file", direct_list_path])
+            else:
+                cmd.append(smiles)
+
+        if not cfg.get("direct_pre_opt_ff", True):
+            cmd.append("--no-ff-opt")
+
+        cmd.extend([
+            "--ff", cfg["ff_choice"],
+            "-m", cfg["method"],
+            "-b", cfg["basis"],
+            "-t", str(cfg["threads"]),
+            "--memory", cfg["memory"],
+            "--temp", str(cfg["temp_k"]),
+            "-o", run_output_dir
+        ])
+    else:
+        cmd.extend([
+            smiles,
+            "-n", str(cfg["n_confs"]),
+            "-r", str(cfg["rmsd_thresh"]),
+            "--post-dft-rmsd", str(cfg["post_rmsd"]),
+            "--ff", cfg["ff_choice"],
+            "-w", str(cfg["energy_window"] if cfg["enable_window"] else 0.0),
+            "-m", cfg["method"],
+            "-b", cfg["basis"],
+            "-t", str(cfg["threads"]),
+            "--memory", cfg["memory"],
+            "--temp", str(cfg["temp_k"]),
+            "-o", run_output_dir
+        ])
+        if cfg["limit_top_n"] and cfg["top_n_val"]:
+            cmd.extend(["--top-n", str(int(cfg["top_n_val"]))])
+
     if cfg.get("use_xtb"):
         cmd.append("--use-xtb")
         if cfg.get("xtb_method"):
             cmd.extend(["--xtb-method", str(cfg["xtb_method"])])
         if not cfg.get("xtb_opt", True):
             cmd.append("--xtb-sp")
-        if cfg.get("xtb_window"):
-            cmd.extend(["--xtb-window", str(cfg["xtb_window"])])
-        if cfg.get("xtb_top_n"):
-            cmd.extend(["--xtb-top-n", str(int(cfg["xtb_top_n"]))])
+        if calc_mode != "direct":
+            if cfg.get("xtb_window"):
+                cmd.extend(["--xtb-window", str(cfg["xtb_window"])])
+            if cfg.get("xtb_top_n"):
+                cmd.extend(["--xtb-top-n", str(int(cfg["xtb_top_n"]))])
     if cfg["sp_only"]:
         cmd.append("--sp-only")
     if cfg["solvent_val"]:
@@ -67,14 +113,17 @@ def run_calculation_job(cfg: Dict[str, Any]):
 
     env = os.environ.copy()
     env["PYTHONUNBUFFERED"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUTF8"] = "1"
 
     proc = subprocess.Popen(
         cmd,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         bufsize=1,
-        universal_newlines=True,
         env=env
     )
     st.session_state["active_proc"] = proc
@@ -88,7 +137,12 @@ def run_calculation_job(cfg: Dict[str, Any]):
             all_lines.append(line)
             lower_line = line.lower()
 
-            if "generazione di" in lower_line or "generati" in lower_line:
+            if "preparazione geometria 3d" in lower_line:
+                curr_pct = 20
+                curr_text = "Preparazione geometria 3D e valutazione Force Field..."
+                prog_bar.progress(curr_pct, text=curr_text)
+
+            elif "generazione di" in lower_line or "generati" in lower_line:
                 curr_pct = 15
                 curr_text = "Generazione conformeri 3D con ETKDGv3..."
                 prog_bar.progress(curr_pct, text=curr_text)

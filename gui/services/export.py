@@ -5,10 +5,11 @@ import os
 import glob
 import zipfile
 from datetime import datetime
-from typing import Optional
+from typing import List, Optional, Tuple
 from rdkit import Chem
 
 from energyinator.models import CalculationResult
+from energyinator.conformers import parse_smiles_list
 from energyinator.export_chem import (
     generate_orca_input,
     generate_gaussian_input,
@@ -19,18 +20,38 @@ from energyinator.export_chem import (
 
 def mol_file_to_smiles(file_bytes: bytes, filename: str) -> Optional[str]:
     """Converts the uploaded file content (.mol, .sdf, .smi, .txt) into a SMILES string."""
+    entries = mol_file_to_smiles_list(file_bytes, filename)
+    return entries[0][0] if entries else None
+
+
+def mol_file_to_smiles_list(file_bytes: bytes, filename: str) -> List[Tuple[str, str]]:
+    """Extracts a list of (smiles, label) pairs from uploaded .mol, .sdf, .smi, or .txt files."""
     fname = filename.lower()
     content = file_bytes.decode("utf-8", errors="ignore")
+    entries: List[Tuple[str, str]] = []
+
     if fname.endswith((".smi", ".txt")):
-        for line in content.splitlines():
-            line = line.strip()
-            if line and not line.startswith("#"):
-                return line.split()[0]
-    elif fname.endswith((".mol", ".sdf")):
+        valid_entries, _ = parse_smiles_list(content)
+        return valid_entries
+    elif fname.endswith(".sdf"):
+        try:
+            suppl = Chem.SDMolSupplier()
+            suppl.SetData(content)
+            for mol in suppl:
+                if mol is not None:
+                    smi = Chem.MolToSmiles(mol, isomericSmiles=True)
+                    name = mol.GetProp("_Name").strip() if mol.HasProp("_Name") else ""
+                    entries.append((smi, name))
+        except Exception:
+            pass
+    elif fname.endswith(".mol"):
         mol = Chem.MolFromMolBlock(content)
-        if mol:
-            return Chem.MolToSmiles(mol)
-    return None
+        if mol is not None:
+            smi = Chem.MolToSmiles(mol, isomericSmiles=True)
+            name = mol.GetProp("_Name").strip() if mol.HasProp("_Name") else ""
+            entries.append((smi, name))
+
+    return entries
 
 
 def create_zip_bundle(res: CalculationResult) -> bytes:
@@ -103,17 +124,20 @@ def create_zip_bundle(res: CalculationResult) -> bytes:
         s_conf = getattr(res, "conformational_entropy_cal_mol_k", None)
         g_conf = getattr(res, "conformational_free_energy_kcalmol", None)
 
+        calc_mode = getattr(res, "calculation_mode", "search")
+        mode_desc = "Calcolo Diretto (Conformeri Specifici)" if calc_mode == "direct" else "Ricerca Conformazionale (Esplorativa)"
         report_lines = [
             "=" * 65,
             "ENERGY-INATOR - REPORT SCIENTIFICO DI MODELLISTICA CONFORMAZIONALE",
             "=" * 65,
             f"Data di calcolo: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+            f"Modalità di calcolo: {mode_desc}",
             f"SMILES bersaglio: {res.smiles}",
             f"Livello di Teoria: {res.method.upper()} / {res.basis}",
             f"Campo di Forze: {res.force_field.upper()}",
             f"Solvente PCM: {res.solvent if res.solvent else 'Fase gassosa (Vuoto)'}",
-            f"Conformeri generati: {res.total_generated} | Unici DFT: {res.unique_dft}",
-            f"Minimo Globale: {res.min_energy_hartree:.6f} Eh ({res.min_energy_kcalmol:.2f} kcal/mol)",
+            f"Conformeri input/generati: {res.total_generated} | Calcolati DFT: {res.calculated_dft} | Unici DFT: {res.unique_dft}",
+            f"Energia Minima: {res.min_energy_hartree:.6f} Eh ({res.min_energy_kcalmol:.2f} kcal/mol)",
             f"Tempo di calcolo: {res.elapsed_time:.1f} s",
             "",
             "OSSERVABILI MACROSCOPICI D'INSIEME (BOLTZMANN WEIGHTED):",
@@ -123,10 +147,13 @@ def create_zip_bundle(res: CalculationResult) -> bytes:
             f"  - Stabilizzazione libera (-T*S_conf): {f'{g_conf:.3f} kcal/mol' if g_conf is not None else 'N/A'}",
             "",
             "DETTAGLIO CONFORMERI:",
-            f"{'Conf':<8} {'Delta E (kcal/mol)':<20} {'Popolazione (%)':<16} {'Degenerazione':<14}"
+            f"{'Struttura':<16} {'Energia (Eh)':<16} {'Delta E (kcal/mol)':<20} {'Popolazione (%)':<16} {'Degenerazione':<14}"
         ]
         for c in res.conformers:
-            report_lines.append(f"Conf {c.conf_id:<3d} {c.delta_dft_kcalmol:<20.2f} {c.boltzmann_pop:<16.1f} {c.degeneracy:<14d}")
+            e_str = f"{c.dft_energy_hartree:.6f}" if c.dft_energy_hartree is not None else "N/A"
+            de_str = f"{c.delta_dft_kcalmol:.2f}" if c.delta_dft_kcalmol is not None else "N/A"
+            pop_str = f"{c.boltzmann_pop:.1f}" if c.boltzmann_pop is not None else "N/A"
+            report_lines.append(f"{c.display_name:<16} {e_str:<16} {de_str:<20} {pop_str:<16} {c.degeneracy:<14d}")
         
         report_lines.append("=" * 65)
         zf.writestr("report_scientifico.txt", "\n".join(report_lines))

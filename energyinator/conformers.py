@@ -1,4 +1,5 @@
 import logging
+import re
 from typing import List, Optional, Tuple, TYPE_CHECKING
 from rdkit import Chem
 from rdkit.Chem import AllChem
@@ -8,6 +9,106 @@ if TYPE_CHECKING:
     from energyinator.models import ConformerResult
 
 logger = logging.getLogger("energyinator")
+
+
+def _is_valid_smiles(smiles: str) -> bool:
+    """Checks whether a string parses as a non-empty valid RDKit molecule."""
+    s = (smiles or "").strip()
+    if not s:
+        return False
+    try:
+        mol = Chem.MolFromSmiles(s)
+        return mol is not None and mol.GetNumAtoms() > 0
+    except Exception:
+        return False
+
+
+def parse_smiles_list(raw_text: str) -> Tuple[List[Tuple[str, str]], List[Tuple[int, str]]]:
+    """Parses a multi-line text containing SMILES strings with optional labels.
+
+    Supported formats per non-empty, non-comment line:
+      - SMILES
+      - SMILES <whitespace> label
+      - SMILES, label | SMILES; label | SMILES | label
+      - label: SMILES | label, SMILES
+
+    Returns:
+        (valid_entries, invalid_lines) where valid_entries is a list of (smiles, label)
+        and invalid_lines is a list of (line_number, raw_line).
+    """
+    valid_entries: List[Tuple[str, str]] = []
+    invalid_lines: List[Tuple[int, str]] = []
+
+    if not raw_text:
+        return valid_entries, invalid_lines
+
+    for line_no, raw_line in enumerate(raw_text.splitlines(), 1):
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+
+        parsed_entry: Optional[Tuple[str, str]] = None
+
+        # 1. Exact single token SMILES (no spaces or delimiters)
+        if not any(sep in stripped for sep in (" ", "\t", ",", ";", "|")):
+            if _is_valid_smiles(stripped):
+                parsed_entry = (stripped, "")
+            elif ":" in stripped:
+                left, right = [p.strip() for p in stripped.split(":", 1)]
+                if not _is_valid_smiles(left) and _is_valid_smiles(right):
+                    parsed_entry = (right, left)
+
+        # 2. Explicit structured delimiters: |, ;, ,
+        if parsed_entry is None:
+            for sep in ("|", ";", ","):
+                if sep in stripped:
+                    left, right = [p.strip() for p in stripped.split(sep, 1)]
+                    if _is_valid_smiles(left):
+                        parsed_entry = (left, right)
+                        break
+                    if _is_valid_smiles(right):
+                        parsed_entry = (right, left)
+                        break
+
+        # 3. Label: SMILES with spaces
+        if parsed_entry is None and ":" in stripped:
+            left, right = [p.strip() for p in stripped.split(":", 1)]
+            if not _is_valid_smiles(left) and _is_valid_smiles(right):
+                parsed_entry = (right, left)
+
+        # 4. Whitespace-separated (.smi style: SMILES label)
+        if parsed_entry is None:
+            parts = re.split(r"\s+", stripped, maxsplit=1)
+            if len(parts) == 2:
+                left, right = parts[0].strip(), parts[1].strip()
+                if _is_valid_smiles(left):
+                    parsed_entry = (left, right)
+                elif _is_valid_smiles(right):
+                    parsed_entry = (right, left)
+            elif len(parts) == 1 and _is_valid_smiles(parts[0]):
+                parsed_entry = (parts[0], "")
+
+        if parsed_entry is not None:
+            valid_entries.append(parsed_entry)
+        else:
+            invalid_lines.append((line_no, stripped))
+
+    return valid_entries, invalid_lines
+
+
+def embed_single_conformer(mol: Chem.Mol, random_seed: int = 42) -> int:
+    """Generates a single 3D conformer geometry for a molecule with explicit hydrogens."""
+    params = AllChem.ETKDGv3()
+    params.randomSeed = int(random_seed)
+    cid = AllChem.EmbedMolecule(mol, params)
+    if cid == -1:
+        logger.warning("ETKDGv3 singolo fallito; tentativo con useRandomCoords=True...")
+        cid = AllChem.EmbedMolecule(mol, randomSeed=int(random_seed), useRandomCoords=True)
+    if cid == -1:
+        cid = AllChem.EmbedMolecule(mol)
+    if cid == -1:
+        raise ValueError("Impossibile generare la geometria 3D per la molecola fornita.")
+    return int(cid)
 
 
 def prepare_molecule(smiles: str) -> Tuple[Chem.Mol, int, int]:
@@ -112,6 +213,43 @@ def optimize_force_field(
                 logger.warning(f"Errore calcolo UFF conformero {cid}: {e}")
 
     return results, effective_ff
+
+
+def compute_single_ff_energy(
+    mol: Chem.Mol,
+    conf_id: int = 0,
+    force_field: str = "mmff94",
+    optimize: bool = True
+) -> Tuple[float, str]:
+    """Computes (and optionally optimizes) the Force Field energy for a single conformer."""
+    ff_choice = force_field.lower().strip()
+
+    if optimize:
+        ff_results, effective_ff = optimize_force_field(mol, [conf_id], force_field=ff_choice)
+        if ff_results:
+            return float(ff_results[0][1]), effective_ff
+        return 0.0, effective_ff
+
+    use_mmff = ff_choice in ["mmff94", "mmff94s"]
+    mmff_variant = "MMFF94s" if ff_choice == "mmff94s" else "MMFF94"
+
+    if use_mmff and AllChem.MMFFHasAllMoleculeParams(mol):
+        try:
+            mmff_props = AllChem.MMFFGetMoleculeProperties(mol, mmffVariant=mmff_variant)
+            ff = AllChem.MMFFGetMoleculeForceField(mol, mmff_props, confId=conf_id)
+            if ff is not None:
+                return float(ff.CalcEnergy()), ff_choice
+        except Exception as e:
+            logger.warning(f"Errore valutazione single-point {mmff_variant}: {e}. Fallback su UFF.")
+
+    try:
+        ff = AllChem.UFFGetMoleculeForceField(mol, confId=conf_id)
+        if ff is not None:
+            return float(ff.CalcEnergy()), "uff"
+    except Exception as e:
+        logger.warning(f"Errore valutazione single-point UFF: {e}")
+
+    return 0.0, "uff"
 
 
 def filter_conformers(
@@ -262,7 +400,7 @@ def compute_pairwise_rmsd_matrix(
             conf.SetAtomPosition(idx, Point3D(x, y, z))
         cid = mol_work.AddConformer(conf, assignId=True)
         cids.append(cid)
-        labels.append(f"Conf {c.conf_id}")
+        labels.append(c.display_name)
 
     n = len(cids)
     if n == 0:
@@ -271,7 +409,10 @@ def compute_pairwise_rmsd_matrix(
     matrix = [[0.0] * n for _ in range(n)]
     for i in range(n):
         for j in range(i + 1, n):
-            rms = AllChem.GetBestRMS(mol_work, mol_work, cids[i], cids[j])
+            try:
+                rms = AllChem.GetBestRMS(mol_work, mol_work, cids[i], cids[j])
+            except Exception:
+                rms = 0.0
             matrix[i][j] = round(rms, 3)
             matrix[j][i] = round(rms, 3)
 

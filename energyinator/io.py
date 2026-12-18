@@ -49,11 +49,22 @@ def export_results_excel(output_dir: str, conformers: List[ConformerResult], tim
     """Generates a well-formatted Excel spreadsheet summarizing thermodynamic and structural data."""
     rows = []
     has_gibbs = any(c.gibbs_hartree is not None for c in conformers)
+    has_identity = any(getattr(c, "label", None) or getattr(c, "smiles", None) for c in conformers)
 
     for c in conformers:
         xyz_name = os.path.basename(c.output_path) if c.output_path else ""
         row = {
             "Conformer_ID": c.conf_id,
+        }
+        if has_identity:
+            row["Label"] = c.display_name
+            row["SMILES"] = c.smiles or ""
+            if c.formal_charge is not None:
+                row["Charge"] = c.formal_charge
+            if c.spin_multiplicity is not None:
+                row["Multiplicity"] = c.spin_multiplicity
+
+        row.update({
             "Degeneracy": c.degeneracy,
             "Energy_Hartree": c.dft_energy_hartree,
             "Energy_kcalmol": c.dft_energy_kcalmol,
@@ -61,7 +72,7 @@ def export_results_excel(output_dir: str, conformers: List[ConformerResult], tim
             "Delta_E_kcalmol": c.delta_dft_kcalmol,
             "Delta_E_kJmol": c.delta_dft_kjmol,
             "Boltzmann_Pop_%": c.boltzmann_pop
-        }
+        })
 
         if has_gibbs:
             row["Gibbs_Hartree"] = c.gibbs_hartree
@@ -81,8 +92,8 @@ def export_results_excel(output_dir: str, conformers: List[ConformerResult], tim
         rows.append(row)
 
     df = pd.DataFrame(rows)
-    # Sort by Delta E ascending (ground state first)
-    if "Delta_E_kcalmol" in df.columns and not df.empty:
+    # Sort by Delta E ascending (ground state first) only when Delta E is populated
+    if "Delta_E_kcalmol" in df.columns and not df.empty and df["Delta_E_kcalmol"].notna().any():
         df = df.sort_values(by="Delta_E_kcalmol", ascending=True)
 
     excel_path = os.path.join(output_dir, f"conformers_energies_{timestamp}.xlsx")

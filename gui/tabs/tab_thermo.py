@@ -12,107 +12,135 @@ from gui.styles import st_plotly_stretched
 
 def render_tab_thermo(res: CalculationResult):
     """Renders Boltzmann population analysis, energy levels, dipole moments, and HOMO-LUMO diagrams."""
+    is_iso = getattr(res, "is_isomeric_set", True)
+    is_direct = getattr(res, "calculation_mode", "search") == "direct"
+    calc_temp = getattr(res, "temperature_k", 298.15)
+
     m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Minimo Globale", f"{res.min_energy_hartree:.6f} Eh", f"{res.min_energy_kcalmol:.2f} kcal/mol")
+    m1.metric("Energia Minima" if is_direct else "Minimo Globale", f"{res.min_energy_hartree:.6f} Eh", f"{res.min_energy_kcalmol:.2f} kcal/mol")
     m2.metric("Stato ad Alta Energia", f"{res.max_energy_hartree:.6f} Eh", f"+{res.max_energy_kcalmol - res.min_energy_kcalmol:.2f} kcal/mol")
-    m3.metric("Conformeri Unici DFT", f"{res.unique_dft} / {res.calculated_dft}")
+    m3.metric("Conformeri Calcolati" if is_direct else "Conformeri Unici DFT", f"{res.unique_dft} / {res.calculated_dft}")
     m4.metric("Tempo di Calcolo", f"{res.elapsed_time:.1f} s")
 
     st.markdown("---")
 
-    col_g1, col_g2 = st.columns([3, 2])
+    if is_iso:
+        col_g1, col_g2 = st.columns([3, 2])
 
-    df_chart = pd.DataFrame([{
-        "Conformer": f"Conf {c.conf_id}",
-        "Delta_E_kcalmol": c.delta_dft_kcalmol,
-        "Delta_G_kcalmol": c.delta_gibbs_kcalmol if c.delta_gibbs_kcalmol is not None else c.delta_dft_kcalmol,
-        "Boltzmann_Pop": c.boltzmann_pop,
-        "Degeneracy": c.degeneracy
-    } for c in res.conformers])
+        df_chart = pd.DataFrame([{
+            "Conformer": c.display_name,
+            "Delta_E_kcalmol": c.delta_dft_kcalmol if c.delta_dft_kcalmol is not None else 0.0,
+            "Delta_G_kcalmol": c.delta_gibbs_kcalmol if c.delta_gibbs_kcalmol is not None else (c.delta_dft_kcalmol or 0.0),
+            "Boltzmann_Pop": c.boltzmann_pop if c.boltzmann_pop is not None else 100.0,
+            "Degeneracy": c.degeneracy
+        } for c in res.conformers])
 
-    with col_g1:
-        st.markdown("#### Spettro delle Energie Relative (Delta E)")
-        fig_bar = px.bar(
-            df_chart,
+        with col_g1:
+            st.markdown("#### Spettro delle Energie Relative (Delta E)")
+            fig_bar = px.bar(
+                df_chart,
+                x="Conformer",
+                y="Delta_E_kcalmol",
+                color="Delta_E_kcalmol",
+                color_continuous_scale="Plasma",
+                labels={"Delta_E_kcalmol": "Delta E (kcal/mol)", "Boltzmann_Pop": "Popolazione (%)"},
+                hover_data={"Boltzmann_Pop": ":.2f%"},
+                title="Differenza Energetica rispetto al Ground State"
+            )
+            fig_bar.update_layout(xaxis_title="Conformero", yaxis_title="Delta E (kcal/mol)")
+            st_plotly_stretched(fig_bar)
+
+        with col_g2:
+            st.markdown(f"#### Distribuzione di Boltzmann (T = {calc_temp:.1f} K)")
+            fig_pie = px.pie(
+                df_chart,
+                names="Conformer",
+                values="Boltzmann_Pop",
+                hole=0.45,
+                title="Frazioni Molari all'Equilibrio"
+            )
+            st_plotly_stretched(fig_pie)
+
+        # Ensemble-averaged Observables & Conformational Entropy Card
+        ens_dip = getattr(res, "ensemble_dipole_debye", None)
+        ens_gap = getattr(res, "ensemble_gap_ev", None)
+        s_conf = getattr(res, "conformational_entropy_cal_mol_k", None)
+        g_conf = getattr(res, "conformational_free_energy_kcalmol", None)
+
+        st.markdown("---")
+        st.markdown("#### Proprietà Medie d'Insieme & Termodinamica Conformazionale")
+        st.caption("Proprietà macroscopiche osservabili calcolate come media ponderata di Boltzmann su tutto l'insieme:")
+
+        c_ens1, c_ens2, c_ens3, c_ens4 = st.columns(4)
+        c_ens1.metric(
+            label="Dipolo Medio ⟨μ⟩",
+            value=f"{ens_dip:.2f} D" if ens_dip is not None else "-",
+            delta=f"Ground: {res.conformers[0].dipole_debye:.2f} D" if (res.conformers and res.conformers[0].dipole_debye is not None) else None,
+            delta_color="off"
+        )
+        c_ens2.metric(
+            label="Band Gap Medio ⟨Gap⟩",
+            value=f"{ens_gap:.2f} eV" if ens_gap is not None else "-",
+            delta=f"Ground: {res.conformers[0].gap_ev:.2f} eV" if (res.conformers and res.conformers[0].gap_ev is not None) else None,
+            delta_color="off"
+        )
+        c_ens3.metric(
+            label="Entropia Conformazionale S_conf",
+            value=f"{s_conf:.2f} cal/(mol*K)" if s_conf is not None else "-",
+            help="Contributo entropico configurazionale di miscelamento dell'insieme: S = -R * sum(p_i * ln(p_i))"
+        )
+        c_ens4.metric(
+            label="Stabilizzazione Libera (-T·S_conf)",
+            value=f"{g_conf:.3f} kcal/mol" if g_conf is not None else "-",
+            help=f"Stabilizzazione sull'energia libera di Gibbs derivante dalla molteplicità dell'insieme conformazionale a {calc_temp:.2f} K."
+        )
+    else:
+        st.info(
+            "Le strutture calcolate hanno formule molecolari, cariche o molteplicità diverse (insieme non isomerico). "
+            "Vengono mostrate le energie assolute e le proprietà elettroniche individuali invece di ΔE relativo e popolazioni di Boltzmann."
+        )
+        df_abs = pd.DataFrame([{
+            "Conformer": c.display_name,
+            "Energy_Hartree": c.dft_energy_hartree,
+            "Energy_kcalmol": c.dft_energy_kcalmol
+        } for c in res.conformers])
+        fig_abs = px.bar(
+            df_abs,
             x="Conformer",
-            y="Delta_E_kcalmol",
-            color="Delta_E_kcalmol",
+            y="Energy_Hartree",
+            color="Energy_kcalmol",
             color_continuous_scale="Plasma",
-            labels={"Delta_E_kcalmol": "Delta E (kcal/mol)", "Boltzmann_Pop": "Popolazione (%)"},
-            hover_data={"Boltzmann_Pop": ":.2f%"},
-            title="Differenza Energetica rispetto al Ground State"
+            labels={"Energy_Hartree": "Energia Totale (Hartree)", "Energy_kcalmol": "Energia (kcal/mol)"},
+            title="Energie Quantistiche Assolute (Hartree)"
         )
-        fig_bar.update_layout(xaxis_title="Conformero", yaxis_title="Delta E (kcal/mol)")
-        st_plotly_stretched(fig_bar)
+        fig_abs.update_layout(xaxis_title="Struttura", yaxis_title="Energia Totale (Eh)")
+        st_plotly_stretched(fig_abs)
 
-    with col_g2:
-        calc_temp = getattr(res.config, 'temperature_k', 298.15) if hasattr(res, 'config') and res.config else 298.15
-        st.markdown(f"#### Distribuzione di Boltzmann (T = {calc_temp:.1f} K)")
-        fig_pie = px.pie(
-            df_chart,
-            names="Conformer",
-            values="Boltzmann_Pop",
-            hole=0.45,
-            title="Frazioni Molari all'Equilibrio"
-        )
-        st_plotly_stretched(fig_pie)
-
-    # Ensemble-averaged Observables & Conformational Entropy Card
-    ens_dip = getattr(res, "ensemble_dipole_debye", None)
-    ens_gap = getattr(res, "ensemble_gap_ev", None)
-    s_conf = getattr(res, "conformational_entropy_cal_mol_k", None)
-    g_conf = getattr(res, "conformational_free_energy_kcalmol", None)
-
-    st.markdown("---")
-    st.markdown("#### Proprietà Medie d'Insieme & Termodinamica Conformazionale")
-    st.caption("Proprietà macroscopiche osservabili calcolate come media ponderata di Boltzmann su tutto l'insieme:")
-
-    c_ens1, c_ens2, c_ens3, c_ens4 = st.columns(4)
-    c_ens1.metric(
-        label="Dipolo Medio ⟨μ⟩",
-        value=f"{ens_dip:.2f} D" if ens_dip is not None else "-",
-        delta=f"Ground: {res.conformers[0].dipole_debye:.2f} D" if (res.conformers and res.conformers[0].dipole_debye is not None) else None,
-        delta_color="off"
-    )
-    c_ens2.metric(
-        label="Band Gap Medio ⟨Gap⟩",
-        value=f"{ens_gap:.2f} eV" if ens_gap is not None else "-",
-        delta=f"Ground: {res.conformers[0].gap_ev:.2f} eV" if (res.conformers and res.conformers[0].gap_ev is not None) else None,
-        delta_color="off"
-    )
-    c_ens3.metric(
-        label="Entropia Conformazionale S_conf",
-        value=f"{s_conf:.2f} cal/(mol*K)" if s_conf is not None else "-",
-        help="Contributo entropico configurazionale di miscelamento dell'insieme: S = -R * sum(p_i * ln(p_i))"
-    )
-    c_ens4.metric(
-        label="Stabilizzazione Libera (-T·S_conf)",
-        value=f"{g_conf:.3f} kcal/mol" if g_conf is not None else "-",
-        help="Stabilizzazione sull'energia libera di Gibbs derivante dalla molteplicità dell'insieme conformazionale a 298.15 K."
-    )
     has_dipoles = any(c.dipole_debye is not None for c in res.conformers)
     if has_dipoles:
         st.markdown("---")
         st.markdown("#### Momenti di Dipolo Elettrico (Polarità Molecolare)")
         df_dip = pd.DataFrame([{
-            "Conformer": f"Conf {c.conf_id}",
+            "Conformer": c.display_name,
             "Dipolo_Debye": c.dipole_debye if c.dipole_debye is not None else 0.0,
-            "Delta_E_kcalmol": c.delta_dft_kcalmol
+            "Color_Val": c.delta_dft_kcalmol if c.delta_dft_kcalmol is not None else c.dft_energy_kcalmol
         } for c in res.conformers])
+        color_label = "Delta E (kcal/mol)" if is_iso else "Energia (kcal/mol)"
         fig_dip = px.bar(
             df_dip,
             x="Conformer",
             y="Dipolo_Debye",
-            color="Delta_E_kcalmol",
+            color="Color_Val",
             color_continuous_scale="Plasma",
-            labels={"Dipolo_Debye": "Momento di Dipolo mu (Debye)", "Delta_E_kcalmol": "Delta E (kcal/mol)"},
+            labels={"Dipolo_Debye": "Momento di Dipolo mu (Debye)", "Color_Val": color_label},
             title="Momento di Dipolo per Conformero (Debye)"
         )
         fig_dip.update_layout(xaxis_title="Conformero", yaxis_title="Momento di Dipolo (Debye)")
         st_plotly_stretched(fig_dip)
 
-    # Conformational Diversity Matrix (Pairwise RMSD)
-    if len(res.conformers) > 1:
+    # Conformational Diversity Matrix (Pairwise RMSD - only meaningful for identical connectivity)
+    distinct_smiles = {c.smiles for c in res.conformers if c.smiles}
+    if len(res.conformers) > 1 and is_iso and len(distinct_smiles) <= 1:
         st.markdown("---")
         st.markdown("#### Matrice di Diversità Conformazionale (RMSD Pairwise)")
         st.caption("Matrice di similarità geometrica all-vs-all con permutazioni di simmetria (GetBestRMS). Valori espressi in Ångström (Å):")
@@ -144,7 +172,11 @@ def render_tab_thermo(res: CalculationResult):
             sel_hl_conf = st.selectbox(
                 "Conformero da ispezionare:",
                 conf_hl_options,
-                format_func=lambda c: f"Conf {c.conf_id} (Delta E = {c.delta_dft_kcalmol:.2f} kcal/mol)",
+                format_func=lambda c: (
+                    f"{c.display_name} (Delta E = {c.delta_dft_kcalmol:.2f} kcal/mol)"
+                    if c.delta_dft_kcalmol is not None
+                    else f"{c.display_name} (E = {c.dft_energy_hartree:.6f} Eh)"
+                ),
                 key="sel_hl_conf"
             )
 
@@ -207,7 +239,7 @@ def render_tab_thermo(res: CalculationResult):
             )
             margin_y = max(gap_val * 0.35, 1.5)
             fig_hl.update_layout(
-                title=f"Diagramma Livelli di Frontiera — Conformero {sel_hl_conf.conf_id}",
+                title=f"Diagramma Livelli di Frontiera — {sel_hl_conf.display_name}",
                 xaxis=dict(showticklabels=False, range=[-1.0, 1.4], showgrid=False, zeroline=False),
                 yaxis=dict(title="Energia Orbitale (eV)", range=[homo_val - margin_y, lumo_val + margin_y]),
                 height=320,

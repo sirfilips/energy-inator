@@ -162,13 +162,16 @@ def generate_multi_xyz_trajectory(
         symbols, coords = parse_xyz(xyz_body)
         natoms = len(symbols)
         e_h = c.dft_energy_hartree if c.dft_energy_hartree is not None else 0.0
-        d_e = c.delta_dft_kcalmol if c.delta_dft_kcalmol is not None else 0.0
-        pop = c.boltzmann_pop if c.boltzmann_pop is not None else 0.0
+        d_e = c.delta_dft_kcalmol
+        pop = c.boltzmann_pop
+        d_e_str = f"{d_e:.2f} kcal/mol" if d_e is not None else "N/A"
+        pop_str = f"{pop:.1f}%" if pop is not None else "N/A"
+        conf_smi = getattr(c, "smiles", None) or smiles
         comment = (
-            f"Frame {rank} | Conf {c.conf_id} | "
+            f"Frame {rank} | {c.display_name} | "
             f"E = {e_h:.6f} Eh | "
-            f"Delta E = {d_e:.2f} kcal/mol | "
-            f"Pop = {pop:.1f}% | {smiles}"
+            f"Delta E = {d_e_str} | "
+            f"Pop = {pop_str} | {conf_smi}"
         )
         lines = [str(natoms), comment]
         for sym, (x, y, z) in zip(symbols, coords):
@@ -199,6 +202,8 @@ def generate_run_recipe(
             "spin_multiplicity": res.spin_multiplicity
         },
         "computational_parameters": {
+            "calculation_mode": getattr(res, "calculation_mode", "search"),
+            "is_isomeric_set": getattr(res, "is_isomeric_set", True),
             "method": res.method,
             "basis": res.basis,
             "force_field": res.force_field,

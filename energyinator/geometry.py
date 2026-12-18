@@ -2,7 +2,7 @@
 
 import re
 import numpy as np
-from typing import List, Tuple, Optional, Dict
+from typing import Any, List, Tuple, Optional, Dict
 from rdkit import Chem
 from rdkit.Chem import rdMolTransforms, AllChem
 from rdkit.Geometry import Point3D
@@ -107,6 +107,87 @@ def kabsch_align_xyz(ref_xyz_str: str, target_xyz_str: str) -> str:
     return format_xyz(symbols_tgt, Q_aligned, comment="Aligned conformer")
 
 
+def align_xyz_on_triad(
+    ref_xyz_str: str,
+    target_xyz_str: str,
+    triad_indices: Tuple[int, int, int]
+) -> str:
+    """Aligns target XYZ onto reference XYZ keeping a stationary 3-atom local frame (a1, a2, a3) fixed."""
+    symbols_ref, P = parse_xyz(ref_xyz_str)
+    symbols_tgt, Q = parse_xyz(target_xyz_str)
+
+    n = len(P)
+    if n == 0 or len(Q) != n:
+        return kabsch_align_xyz(ref_xyz_str, target_xyz_str)
+
+    a1, a2, a3 = triad_indices
+    if any(idx < 0 or idx >= n for idx in (a1, a2, a3)) or len({a1, a2, a3}) != 3:
+        return kabsch_align_xyz(ref_xyz_str, target_xyz_str)
+
+    def _local_basis(coords: np.ndarray) -> Optional[np.ndarray]:
+        v1 = coords[a3] - coords[a2]
+        n1 = np.linalg.norm(v1)
+        if n1 < 1e-6:
+            return None
+        u1 = v1 / n1
+
+        v_side = coords[a1] - coords[a2]
+        n_side = np.cross(v_side, u1)
+        n3 = np.linalg.norm(n_side)
+        if n3 < 1e-6:
+            return None
+        u3 = n_side / n3
+        u2 = np.cross(u3, u1)
+        return np.column_stack([u1, u2, u3])
+
+    b_ref = _local_basis(P)
+    b_tgt = _local_basis(Q)
+    if b_ref is None or b_tgt is None:
+        return kabsch_align_xyz(ref_xyz_str, target_xyz_str)
+
+    # Proper rotation R (det = +1) mapping target local frame to reference local frame
+    R = np.dot(b_ref, b_tgt.T)
+    Q_aligned = np.dot(Q - Q[a2], R.T) + P[a2]
+    return format_xyz(symbols_tgt, Q_aligned, comment="Aligned PES frame")
+
+
+def align_xyz_on_subset(
+    ref_xyz_str: str,
+    target_xyz_str: str,
+    atom_indices: List[int]
+) -> str:
+    """Aligns target XYZ onto reference XYZ via Kabsch rotation/translation computed on atom_indices."""
+    symbols_ref, P = parse_xyz(ref_xyz_str)
+    symbols_tgt, Q = parse_xyz(target_xyz_str)
+
+    n = len(P)
+    if n == 0 or len(Q) != n:
+        return kabsch_align_xyz(ref_xyz_str, target_xyz_str)
+
+    valid_idx = [int(i) for i in atom_indices if 0 <= int(i) < n]
+    if len(valid_idx) < 3:
+        return kabsch_align_xyz(ref_xyz_str, target_xyz_str)
+
+    P_sub = P[valid_idx]
+    Q_sub = Q[valid_idx]
+
+    p_center = np.mean(P_sub, axis=0)
+    q_center = np.mean(Q_sub, axis=0)
+
+    P_c = P_sub - p_center
+    Q_c = Q_sub - q_center
+
+    H = np.dot(Q_c.T, P_c)
+    U, _, Vt = np.linalg.svd(H)
+    R = np.dot(Vt.T, U.T)
+    if np.linalg.det(R) < 0:
+        Vt[-1, :] *= -1
+        R = np.dot(Vt.T, U.T)
+
+    Q_aligned = np.dot(Q - q_center, R.T) + p_center
+    return format_xyz(symbols_tgt, Q_aligned, comment="Aligned ring frame")
+
+
 def mol_from_smiles_and_xyz(smiles: str, xyz_str: str) -> Chem.Mol:
     """Builds an RDKit Chem.Mol with explicit hydrogens and conformer 0 populated from an XYZ string."""
     mol_base = Chem.MolFromSmiles(smiles)
@@ -178,4 +259,42 @@ def find_rotatable_dihedrals(mol: Chem.Mol) -> List[Dict[str, any]]:
             })
             
     return dihedrals
+
+
+def find_rings(mol: Chem.Mol) -> List[Dict[str, Any]]:
+    """Detects cyclic substructures (size >= 4) in an RDKit molecule.
+
+    Returns a list of dicts sorted with flexible 6-membered rings first:
+      - 'atoms': tuple of cyclic atom indices
+      - 'size': ring size
+      - 'is_aromatic': bool (True if all ring bonds are aromatic)
+      - 'label': human-readable ring description
+    """
+    ring_info = mol.GetRingInfo()
+    raw_rings = [tuple(int(a) for a in r) for r in ring_info.AtomRings() if len(r) >= 4]
+    if not raw_rings:
+        return []
+
+    rings: List[Dict[str, Any]] = []
+    for r in raw_rings:
+        size = len(r)
+        all_arom = True
+        for k in range(size):
+            b = mol.GetBondBetweenAtoms(r[k], r[(k + 1) % size])
+            if b is None or not b.GetIsAromatic():
+                all_arom = False
+                break
+
+        atom_desc = "-".join(f"{mol.GetAtomWithIdx(idx).GetSymbol()}{idx}" for idx in r)
+        arom_suffix = " [Aromatico]" if all_arom else ""
+        label = f"Anello a {size} termini ({atom_desc}){arom_suffix}"
+        rings.append({
+            "atoms": r,
+            "size": size,
+            "is_aromatic": all_arom,
+            "label": label
+        })
+
+    rings.sort(key=lambda item: (item["is_aromatic"], item["size"] != 6, item["size"]))
+    return rings
 

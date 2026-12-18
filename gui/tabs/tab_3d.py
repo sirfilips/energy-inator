@@ -13,18 +13,27 @@ def render_tab_3d(res: CalculationResult):
 
     with col_ctrl:
         st.markdown("#### Selezione Conformero")
+        is_iso = getattr(res, "is_isomeric_set", True)
+        min_conf = min(res.conformers, key=lambda x: x.dft_energy_hartree) if res.conformers else None
         conf_options = {}
         for c in res.conformers:
-            label = f"Conformero {c.conf_id}  |  Delta E = {c.delta_dft_kcalmol:.2f} kcal/mol  |  Pop = {c.boltzmann_pop:.1f}%"
-            if c.conf_id == res.conformers[0].conf_id:
-                label += "  [Minimo Globale]"
+            if c.delta_dft_kcalmol is not None and c.boltzmann_pop is not None:
+                label = f"{c.display_name}  |  Delta E = {c.delta_dft_kcalmol:.2f} kcal/mol  |  Pop = {c.boltzmann_pop:.1f}%"
+            else:
+                label = f"{c.display_name}  |  E = {c.dft_energy_hartree:.6f} Eh"
+            if len(res.conformers) > 1 and min_conf is not None and c.conf_id == min_conf.conf_id:
+                label += "  [Minimo]"
             conf_options[label] = c
 
         selected_label = st.selectbox("Conformero attivo:", list(conf_options.keys()))
         active_conf: ConformerResult = conf_options[selected_label]
+        if active_conf.smiles:
+            st.caption(f"**SMILES:** `{active_conf.smiles}`")
 
         # Electronic & Thermochemical properties
         st.markdown("#### Proprietà Fisiche ed Elettroniche")
+        if active_conf.dft_energy_hartree is not None:
+            st.caption(f"**Energia DFT:** `{active_conf.dft_energy_hartree:.6f} Eh` ({active_conf.dft_energy_kcalmol:.2f} kcal/mol)")
         e1, e2 = st.columns(2)
         if active_conf.dipole_debye is not None:
             e1.metric("Momento Dipolo (mu)", f"{active_conf.dipole_debye:.2f} D")
@@ -41,7 +50,8 @@ def render_tab_3d(res: CalculationResult):
             if active_conf.delta_gibbs_kcalmol is not None:
                 g2.metric("Delta G Relativo", f"{active_conf.delta_gibbs_kcalmol:.2f} kcal/mol")
             if active_conf.zpve_hartree is not None:
-                st.caption(f"**ZPVE:** {active_conf.zpve_hartree:.6f} Eh  |  **Entropia:** {active_conf.entropy_cal_mol_k:.1f} cal/(mol*K)")
+                ent_str = f"{active_conf.entropy_cal_mol_k:.1f} cal/(mol*K)" if active_conf.entropy_cal_mol_k is not None else "N/A"
+                st.caption(f"**ZPVE:** {active_conf.zpve_hartree:.6f} Eh  |  **Entropia:** {ent_str}")
 
         st.markdown("---")
         st.markdown("#### Parametri di Visualizzazione")
@@ -61,7 +71,9 @@ def render_tab_3d(res: CalculationResult):
         )
         labels_on = st.checkbox("Mostra etichette atomiche (C0, C1, H2...)", value=True)
         spin_on = st.checkbox("Rotazione automatica", value=False)
-        overlay_on = st.checkbox("Sovrapponi al Minimo Globale (Overlay)", value=False)
+        overlay_on = False
+        if len(res.conformers) > 1 and is_iso:
+            overlay_on = st.checkbox("Sovrapponi al Minimo Globale (Overlay)", value=False)
 
         st.markdown("---")
         st.markdown("#### Orbitale Molecolare 3D (Isosuperficie)")
@@ -78,7 +90,8 @@ def render_tab_3d(res: CalculationResult):
         mo_opacity = 0.75
 
         if mo_choice != "Nessuno":
-            cube_cache_key = f"cube_{res.smiles}_{active_conf.conf_id}_{mo_choice}_{res.method}_{res.basis}"
+            conf_smiles = active_conf.smiles or res.smiles
+            cube_cache_key = f"cube_{conf_smiles}_{active_conf.conf_id}_{mo_choice}_{res.method}_{res.basis}"
             
             col_btn_calc, _ = st.columns([1.5, 1])
             calc_mo_btn = col_btn_calc.button(
@@ -91,12 +104,12 @@ def render_tab_3d(res: CalculationResult):
             if calc_mo_btn and cube_cache_key not in st.session_state:
                 with st.spinner(f"Calcolo della funzione d'onda e griglia 3D per {mo_choice} (Psi4)..."):
                     cube_info = generate_orbital_cube(
-                        xyz_str=active_conf.xyz_optimized,
+                        xyz_str=active_conf.xyz,
                         orbital_type=mo_choice,
                         method=res.method,
                         basis=res.basis,
-                        charge=getattr(res, "formal_charge", 0),
-                        multiplicity=getattr(res, "spin_multiplicity", 1),
+                        charge=active_conf.formal_charge if active_conf.formal_charge is not None else getattr(res, "formal_charge", 0),
+                        multiplicity=active_conf.spin_multiplicity if active_conf.spin_multiplicity is not None else getattr(res, "spin_multiplicity", 1),
                         solvent=getattr(res, "solvent", None)
                     )
                     if cube_info and cube_info.get("cube_data"):
@@ -141,7 +154,7 @@ def render_tab_3d(res: CalculationResult):
         st.markdown("#### Ispettore Geometrico")
         st.caption("Misura distanze, angoli di legame e diedri direttamente sulle coordinate calcolate:")
 
-        symbols, coords = parse_xyz(active_conf.xyz_optimized)
+        symbols, coords = parse_xyz(active_conf.xyz)
         num_atoms = len(symbols)
         atom_indices = list(range(num_atoms))
         atom_names = [f"{sym}{i}" for i, sym in enumerate(symbols)]
@@ -186,16 +199,16 @@ def render_tab_3d(res: CalculationResult):
                 st.warning("Selezionare quattro atomi distinti.")
 
     with col_view:
-        if overlay_on and active_conf.conf_id != res.conformers[0].conf_id:
-            st.markdown(f"#### Struttura 3D Sovrapposta — Conformero {active_conf.conf_id} vs Minimo Globale")
-            st.caption(f"Blu ciano semitrasparente: **Minimo Globale (Conf {res.conformers[0].conf_id})**  |  Colori CPK: **Conformero {active_conf.conf_id} allineato**")
-            render_3d_mol_overlay(res.conformers[0].xyz_optimized, active_conf.xyz_optimized, height=620)
+        if overlay_on and min_conf is not None and active_conf.conf_id != min_conf.conf_id:
+            st.markdown(f"#### Struttura 3D Sovrapposta — {active_conf.display_name} vs {min_conf.display_name}")
+            st.caption(f"Blu ciano semitrasparente: **Minimo ({min_conf.display_name})**  |  Colori CPK: **{active_conf.display_name} allineato**")
+            render_3d_mol_overlay(min_conf.xyz, active_conf.xyz, height=620)
         else:
             title_suffix = f" con Isosuperficie {mo_choice}" if (cube_data_to_render and mo_choice != "Nessuno") else ""
-            st.markdown(f"#### Struttura 3D — Conformero {active_conf.conf_id}{title_suffix}")
+            st.markdown(f"#### Struttura 3D — {active_conf.display_name}{title_suffix}")
             st.caption("Interazione: rotazione (tasto sinistro), zoom (rotella), traslazione (tasto destro).")
             render_3d_mol(
-                active_conf.xyz_optimized,
+                active_conf.xyz,
                 style=style_choice,
                 show_labels=labels_on,
                 spin=spin_on,

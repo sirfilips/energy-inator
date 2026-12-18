@@ -1,6 +1,7 @@
 """Tab 4: Data Table and Computational Chemistry Interoperability Export (ORCA, Gaussian, Trajectory, Recipe, ZIP)."""
 
 import os
+import re
 import json
 import subprocess
 import platform
@@ -40,18 +41,26 @@ def render_tab_export(res: CalculationResult):
     st.markdown("#### Tabella Risultati Dettagliata")
 
     has_gibbs = any(c.gibbs_hartree is not None for c in res.conformers)
+    has_identity = any(getattr(c, "label", None) or getattr(c, "smiles", None) for c in res.conformers)
 
     table_rows = []
     for c in res.conformers:
         row = {
             "Conformer ID": c.conf_id,
-            "Molteplicità (g_i)": c.degeneracy,
-            "Energia (Hartree)": f"{c.dft_energy_hartree:.6f}",
-            "Energia (kcal/mol)": f"{c.dft_energy_kcalmol:.2f}",
-            "Delta E (kcal/mol)": f"{c.delta_dft_kcalmol:.2f}",
-            "Delta E (kJ/mol)": f"{c.delta_dft_kjmol:.2f}",
-            "Popolazione (%)": f"{c.boltzmann_pop:.1f}%"
         }
+        if has_identity:
+            row["Struttura"] = c.display_name
+            row["SMILES"] = c.smiles or res.smiles
+
+        row.update({
+            "Molteplicità (g_i)": c.degeneracy,
+            "Energia (Hartree)": f"{c.dft_energy_hartree:.6f}" if c.dft_energy_hartree is not None else "-",
+            "Energia (kcal/mol)": f"{c.dft_energy_kcalmol:.2f}" if c.dft_energy_kcalmol is not None else "-",
+            "Energia (eV)": f"{c.dft_energy_ev:.3f}" if c.dft_energy_ev is not None else "-",
+            "Delta E (kcal/mol)": f"{c.delta_dft_kcalmol:.2f}" if c.delta_dft_kcalmol is not None else "-",
+            "Delta E (kJ/mol)": f"{c.delta_dft_kjmol:.2f}" if c.delta_dft_kjmol is not None else "-",
+            "Popolazione (%)": f"{c.boltzmann_pop:.1f}%" if c.boltzmann_pop is not None else "-"
+        })
         if has_gibbs:
             row["Delta G (kcal/mol)"] = f"{c.delta_gibbs_kcalmol:.2f}" if c.delta_gibbs_kcalmol is not None else "-"
             row["ZPVE (Eh)"] = f"{c.zpve_hartree:.5f}" if c.zpve_hartree is not None else "-"
@@ -65,8 +74,8 @@ def render_tab_export(res: CalculationResult):
             "HOMO (eV)": f"{c.homo_ev:.2f}" if c.homo_ev is not None else "-",
             "LUMO (eV)": f"{c.lumo_ev:.2f}" if c.lumo_ev is not None else "-",
             "Gap (eV)": f"{c.gap_ev:.2f}" if c.gap_ev is not None else "-",
-            "FF Energy": f"{c.ff_energy:.2f}",
-            "Delta E FF": f"{c.delta_ff_kcalmol:.2f}",
+            "FF Energy": f"{c.ff_energy:.2f}" if c.ff_energy is not None else "-",
+            "Delta E FF": f"{c.delta_ff_kcalmol:.2f}" if c.delta_ff_kcalmol is not None else "-",
             "File XYZ": os.path.basename(c.output_path) if c.output_path else ""
         })
         table_rows.append(row)
@@ -120,7 +129,7 @@ def render_tab_export(res: CalculationResult):
     # 4. ZIP All-inclusive
     try:
         zip_data = create_zip_bundle(res)
-        smi_clean = res.smiles.replace("/", "_").replace("\\", "_")
+        smi_clean = re.sub(r'[^A-Za-z0-9_\-]', '_', res.smiles)[:40] or "molecule"
         col_std4.download_button(
             label="Pacchetto Completo (.zip)",
             data=zip_data,
@@ -135,16 +144,18 @@ def render_tab_export(res: CalculationResult):
     # Second row: ORCA, Gaussian, Run Recipe, Open Folder
     col_hpc1, col_hpc2, col_hpc3, col_hpc4 = st.columns(4)
 
-    best_conf = res.conformers[0] if res.conformers else None
+    best_conf = min(res.conformers, key=lambda c: c.dft_energy_hartree) if res.conformers else None
     if best_conf:
+        best_charge = best_conf.formal_charge if best_conf.formal_charge is not None else res.formal_charge
+        best_mult = best_conf.spin_multiplicity if best_conf.spin_multiplicity is not None else res.spin_multiplicity
         # ORCA template
         orca_content = generate_orca_input(
             best_conf,
             method=res.method,
             basis=res.basis,
             solvent=res.solvent,
-            charge=res.formal_charge,
-            multiplicity=res.spin_multiplicity
+            charge=best_charge,
+            multiplicity=best_mult
         )
         col_hpc1.download_button(
             label="Input per ORCA (.inp)",
@@ -162,8 +173,8 @@ def render_tab_export(res: CalculationResult):
             method=res.method,
             basis=res.basis,
             solvent=res.solvent,
-            charge=res.formal_charge,
-            multiplicity=res.spin_multiplicity
+            charge=best_charge,
+            multiplicity=best_mult
         )
         col_hpc2.download_button(
             label="Input per Gaussian (.gjf)",

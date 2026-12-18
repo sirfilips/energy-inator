@@ -46,10 +46,23 @@ class ConformerResult:
     xyz_optimized: Optional[str] = None
     output_path: Optional[str] = None
 
+    # Direct-mode metadata (per-conformer identity)
+    smiles: Optional[str] = None
+    label: Optional[str] = None
+    formal_charge: Optional[int] = None
+    spin_multiplicity: Optional[int] = None
+
     @property
     def xyz(self) -> str:
         """Returns optimized XYZ string if available, otherwise initial XYZ."""
         return self.xyz_optimized or self.xyz_initial
+
+    @property
+    def display_name(self) -> str:
+        """Returns user-provided label if present, otherwise 'Conf <conf_id>'."""
+        if self.label and str(self.label).strip():
+            return str(self.label).strip()
+        return f"Conf {self.conf_id}"
 
 
 @dataclass
@@ -100,6 +113,9 @@ class CalculationResult:
     output_dir: str = ""
     excel_path: Optional[str] = None
     json_path: Optional[str] = None
+    calculation_mode: str = "search"
+    is_isomeric_set: bool = True
+    temperature_k: float = 298.15
 
     def to_dict(self) -> dict:
         """Converts the CalculationResult into a JSON-serializable dictionary."""

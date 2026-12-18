@@ -1,11 +1,15 @@
 from dataclasses import dataclass
-from typing import Optional
+from typing import List, Optional
 
 
 @dataclass
 class CalculationConfig:
     """Configuration settings for conformational search and quantum chemistry calculations."""
     smiles: str = ""
+    calculation_mode: str = "search"  # "search" (exploratory) or "direct" (specific conformers)
+    target_smiles_list: Optional[List[str]] = None
+    target_labels: Optional[List[str]] = None
+    pre_optimize_ff: bool = True  # In "direct" mode, pre-relax 3D geometry with FF before Psi4
     n_conformers: int = 50
     rmsd_threshold: float = 0.2
     force_field: str = "mmff94"  # "mmff94", "mmff94s", or "uff"

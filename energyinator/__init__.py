@@ -2,8 +2,13 @@
 
 from energyinator.config import CalculationConfig
 from energyinator.models import ConformerResult, CalculationResult
-from energyinator.pipeline import run_pipeline
-from energyinator.scan import run_dihedral_scan, run_2d_dihedral_scan
+from energyinator.pipeline import run_pipeline, run_direct_energy_pipeline
+from energyinator.scan import (
+    run_dihedral_scan,
+    run_2d_dihedral_scan,
+    run_ring_inversion_6,
+    run_generic_ring_scan,
+)
 from energyinator import geometry, export_chem, benchmark
 
 
@@ -36,8 +41,11 @@ __all__ = [
     "CalculationResult",
     "ConformerResult",
     "run_pipeline",
+    "run_direct_energy_pipeline",
     "run_dihedral_scan",
     "run_2d_dihedral_scan",
+    "run_ring_inversion_6",
+    "run_generic_ring_scan",
     "calcola_energia_psi4",
     "geometry",
     "export_chem",
