@@ -28,10 +28,10 @@ jobs:
         run: python -m pip install --upgrade pip ruff
 
       - name: Run Ruff check
-        run: ruff check energyinator gui tests app_gui.py Energyinator.py
+        run: ruff check energyinator gui tests benchmarks app_gui.py Energyinator.py
 
       - name: Compile-check Python sources
-        run: python -m compileall -q app_gui.py Energyinator.py energyinator gui tests
+        run: python -m compileall -q app_gui.py Energyinator.py energyinator gui tests benchmarks
 
   test:
     name: Conda Test Suite

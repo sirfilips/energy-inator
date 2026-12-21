@@ -5,6 +5,7 @@ __pycache__/
 
 # Output and results
 output/
+benchmarks/results/
 *.log
 energyLOG.log
 timer.dat

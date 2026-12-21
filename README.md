@@ -239,6 +239,23 @@ python -m pytest -v
 
 ---
 
+## Extended Scientific Benchmark Suite
+
+For publication-grade validation against literature **CCSD(T)/CBS** references (11 equilibria across 5 interaction classes) plus a **2-tier vs 3-tier (GFN2-xTB) speedup ablation** and automated 300 DPI figures, see [benchmarks/README.md](benchmarks/README.md):
+
+```bash
+# Fast smoke test (~1–2 min)
+python -m benchmarks.run_all --preset quick
+
+# Standard publication-ready benchmark (~20–45 min)
+python -m benchmarks.run_all --preset standard --threads 4 --memory "4 GB"
+
+# Full high-accuracy benchmark (resumable, multi-hour)
+python -m benchmarks.run_all --preset full --threads 8 --memory "8 GB"
+```
+
+---
+
 ## References & Citations
 
 If you use **Energyinator** in research, theses, or publications, please cite the underlying computational methods and software:
