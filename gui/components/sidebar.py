@@ -232,7 +232,7 @@ def render_sidebar():
                 loaded_entries = mol_file_to_smiles_list(up_list_file.read(), up_list_file.name)
                 if loaded_entries:
                     st.session_state["last_uploaded_direct_list_file"] = up_list_file.name
-                    formatted = "\n".join(f"{s} {l}".strip() for s, l in loaded_entries)
+                    formatted = "\n".join(f"{s} {lbl}".strip() for s, lbl in loaded_entries)
                     st.session_state["pending_direct_smiles_list"] = formatted
                     st.session_state["pending_direct_list_example"] = "Custom"
                     st.session_state["prev_selected_direct_example"] = "Custom"

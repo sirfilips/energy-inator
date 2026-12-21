@@ -186,7 +186,7 @@ def calculate_ensemble_observables(
     if len(homos) == len(valid_confs):
         ensemble_homo = round(float(sum(w * h for w, h in zip(weights, homos))), 2)
     if len(lumos) == len(valid_confs):
-        ensemble_lumo = round(float(sum(w * l for w, l in zip(weights, lumos))), 2)
+        ensemble_lumo = round(float(sum(w * lumo for w, lumo in zip(weights, lumos))), 2)
     if len(gaps) == len(valid_confs):
         ensemble_gap = round(float(sum(w * g for w, g in zip(weights, gaps))), 2)
     elif ensemble_homo is not None and ensemble_lumo is not None:

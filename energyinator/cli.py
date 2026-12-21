@@ -277,7 +277,7 @@ def main():
             if invalid_lines:
                 print(f"Warning: {len(invalid_lines)} invalid line(s) ignored in the list.")
             smiles_list = [s for s, _ in valid_entries]
-            labels_list = [l for _, l in valid_entries]
+            labels_list = [lbl for _, lbl in valid_entries]
         else:
             smiles = args.smiles
             if not smiles:
