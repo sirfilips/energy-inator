@@ -1,5 +1,7 @@
 """Energyinator - Hybrid Conformer Generation and Quantum Chemistry Energy Calculator."""
 
+__version__ = "1.1.0"
+
 from energyinator.config import CalculationConfig
 from energyinator.models import ConformerResult, CalculationResult
 from energyinator.pipeline import run_pipeline, run_direct_energy_pipeline
@@ -12,7 +14,7 @@ from energyinator.scan import (
 from energyinator import geometry, export_chem, benchmark
 
 
-def calcola_energia_psi4(
+def calculate_psi4_energy(
     smiles: str,
     n_conformers: int = 50,
     rmsd_threshold: float = 0.2,
@@ -36,7 +38,12 @@ def calcola_energia_psi4(
     return result.as_legacy_tuple()
 
 
+# Deprecated alias kept for backward compatibility
+calcola_energia_psi4 = calculate_psi4_energy
+
+
 __all__ = [
+    "__version__",
     "CalculationConfig",
     "CalculationResult",
     "ConformerResult",
@@ -46,6 +53,7 @@ __all__ = [
     "run_2d_dihedral_scan",
     "run_ring_inversion_6",
     "run_generic_ring_scan",
+    "calculate_psi4_energy",
     "calcola_energia_psi4",
     "geometry",
     "export_chem",

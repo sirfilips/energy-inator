@@ -4,6 +4,7 @@ from typing import List, Optional, Tuple, TYPE_CHECKING
 from rdkit import Chem
 from rdkit.Chem import AllChem
 from rdkit.Geometry import Point3D
+from energyinator.geometry import parse_xyz_coords
 
 if TYPE_CHECKING:
     from energyinator.models import ConformerResult
@@ -102,12 +103,12 @@ def embed_single_conformer(mol: Chem.Mol, random_seed: int = 42) -> int:
     params.randomSeed = int(random_seed)
     cid = AllChem.EmbedMolecule(mol, params)
     if cid == -1:
-        logger.warning("ETKDGv3 singolo fallito; tentativo con useRandomCoords=True...")
+        logger.warning("Single ETKDGv3 embedding failed; retrying with useRandomCoords=True...")
         cid = AllChem.EmbedMolecule(mol, randomSeed=int(random_seed), useRandomCoords=True)
     if cid == -1:
         cid = AllChem.EmbedMolecule(mol)
     if cid == -1:
-        raise ValueError("Impossibile generare la geometria 3D per la molecola fornita.")
+        raise ValueError("Unable to generate 3D geometry for the provided molecule.")
     return int(cid)
 
 
@@ -115,48 +116,54 @@ def prepare_molecule(smiles: str) -> Tuple[Chem.Mol, int, int]:
     """Parses a SMILES string, adds explicit hydrogens, and determines formal charge and spin multiplicity."""
     mol = Chem.MolFromSmiles(smiles)
     if mol is None:
-        raise ValueError(f"SMILES non valido o impossibile da convertire in molecola: '{smiles}'")
-    
+        raise ValueError(f"Invalid SMILES or unable to parse molecule: '{smiles}'")
+
     mol = Chem.AddHs(mol)
     formal_charge = Chem.GetFormalCharge(mol)
-    
+
     # Calculate spin multiplicity: 2 * S + 1 = total_radicals + 1 (assuming parallel radical spins)
     num_radicals = sum(atom.GetNumRadicalElectrons() for atom in mol.GetAtoms())
     multiplicity = num_radicals + 1
-    
+
     return mol, formal_charge, multiplicity
 
 
 def generate_conformers_rdkit(
     mol: Chem.Mol,
     n_conformers: int = 50,
-    rmsd_threshold: float = 0.2
+    rmsd_threshold: float = 0.2,
+    random_seed: int = 42
 ) -> List[int]:
     """Generates initial 3D conformers using RDKit's ETKDGv3 algorithm with multithreading."""
-    logger.info(f"Generazione di {n_conformers} conformeri con algoritmo ETKDGv3 (filtro RMSD: {rmsd_threshold} Å)...")
-    
+    logger.info(
+        f"Generating {n_conformers} conformers with ETKDGv3 algorithm "
+        f"(RMSD threshold: {rmsd_threshold} Å, seed: {random_seed})..."
+    )
+
     params = AllChem.ETKDGv3()
     params.pruneRmsThresh = float(rmsd_threshold)
+    params.randomSeed = int(random_seed)
     params.numThreads = 0  # Use all available CPU cores
-    
+
     conf_ids = list(AllChem.EmbedMultipleConfs(mol, numConfs=int(n_conformers), params=params))
-    
+
     # Fallback to standard EmbedMultipleConfs if ETKDGv3 fails on older/unusual geometries
     if not conf_ids:
-        logger.warning("ETKDGv3 non ha generato conformeri. Tentativo con parametri standard...")
+        logger.warning("ETKDGv3 failed to generate conformers. Retrying with standard parameters...")
         conf_ids = list(AllChem.EmbedMultipleConfs(
             mol,
             numConfs=int(n_conformers),
             pruneRmsThresh=float(rmsd_threshold),
+            randomSeed=int(random_seed),
             useExpTorsionAnglePrefs=True,
             useBasicKnowledge=True,
             numThreads=0
         ))
-        
+
     if not conf_ids:
-        raise ValueError("Impossibile generare conformeri 3D per la molecola fornita.")
-        
-    logger.info(f"Generati {len(conf_ids)} conformeri iniziali.")
+        raise ValueError("Unable to generate 3D conformers for the provided molecule.")
+
+    logger.info(f"Generated {len(conf_ids)} initial conformers.")
     return conf_ids
 
 
@@ -166,7 +173,7 @@ def optimize_force_field(
     force_field: str = "mmff94"
 ) -> Tuple[List[Tuple[int, float]], str]:
     """Optimizes all conformers using MMFF94/MMFF94s or UFF.
-    
+
     Falls back to UFF if MMFF parameters are missing for the molecule.
     Returns:
         List of tuples: (conf_id, ff_energy_kcal_mol)
@@ -181,7 +188,7 @@ def optimize_force_field(
 
     if use_mmff:
         if AllChem.MMFFHasAllMoleculeParams(mol):
-            logger.info(f"Ottimizzazione conformeri con campo di forze {mmff_variant} (multithread)...")
+            logger.info(f"Optimizing conformers with {mmff_variant} force field (multithreaded)...")
             try:
                 # Parallel optimization across all conformers
                 AllChem.MMFFOptimizeMoleculeConfs(mol, mmffVariant=mmff_variant, numThreads=0, maxIters=500)
@@ -191,18 +198,18 @@ def optimize_force_field(
                     if ff is not None:
                         results.append((cid, ff.CalcEnergy()))
                     else:
-                        logger.warning(f"Impossibile calcolare energia {mmff_variant} per conformero {cid}")
+                        logger.warning(f"Unable to calculate {mmff_variant} energy for conformer {cid}")
             except Exception as e:
-                logger.warning(f"Errore durante ottimizzazione {mmff_variant}: {e}. Fallback su UFF.")
+                logger.warning(f"Error during {mmff_variant} optimization: {e}. Falling back to UFF.")
                 results = []
                 use_mmff = False
         else:
-            logger.warning(f"Molecola priva di parametri completi per {mmff_variant}. Fallback automatico su UFF.")
+            logger.warning(f"Molecule lacks complete parameters for {mmff_variant}. Automatically falling back to UFF.")
             use_mmff = False
 
     if not use_mmff:
         effective_ff = "uff"
-        logger.info("Ottimizzazione conformeri con Universal Force Field (UFF) (multithread)...")
+        logger.info("Optimizing conformers with Universal Force Field (UFF) (multithreaded)...")
         AllChem.UFFOptimizeMoleculeConfs(mol, numThreads=0, maxIters=500)
         for cid in conf_ids:
             try:
@@ -210,7 +217,7 @@ def optimize_force_field(
                 if ff is not None:
                     results.append((cid, ff.CalcEnergy()))
             except Exception as e:
-                logger.warning(f"Errore calcolo UFF conformero {cid}: {e}")
+                logger.warning(f"UFF calculation error for conformer {cid}: {e}")
 
     return results, effective_ff
 
@@ -240,14 +247,14 @@ def compute_single_ff_energy(
             if ff is not None:
                 return float(ff.CalcEnergy()), ff_choice
         except Exception as e:
-            logger.warning(f"Errore valutazione single-point {mmff_variant}: {e}. Fallback su UFF.")
+            logger.warning(f"Single-point {mmff_variant} evaluation error: {e}. Falling back to UFF.")
 
     try:
         ff = AllChem.UFFGetMoleculeForceField(mol, confId=conf_id)
         if ff is not None:
             return float(ff.CalcEnergy()), "uff"
     except Exception as e:
-        logger.warning(f"Errore valutazione single-point UFF: {e}")
+        logger.warning(f"Single-point UFF evaluation error: {e}")
 
     return 0.0, "uff"
 
@@ -260,7 +267,7 @@ def filter_conformers(
     top_n: Optional[int] = None
 ) -> List[Tuple[int, float, float]]:
     """Filters conformers by Force Field energy window, symmetrical RMSD, and optional top_n cutoff.
-    
+
     Returns:
         List of tuples: (conf_id, ff_energy, delta_ff_kcalmol)
     """
@@ -280,14 +287,14 @@ def filter_conformers(
         filtered_by_window.append((conf_id, energy, delta_ff))
 
     logger.info(
-        f"Conformeri entro la finestra energetica FF di {energy_window} kcal/mol: "
+        f"Conformers within FF energy window of {energy_window} kcal/mol: "
         f"{len(filtered_by_window)} / {len(conf_energies)}"
     )
 
     # Step 2: RMSD deduplication with molecular symmetry consideration
     unique_confs = []
     ref_ids = []
-    
+
     for conf_id, energy, delta_ff in filtered_by_window:
         is_unique = True
         for ref_id in ref_ids:
@@ -296,20 +303,17 @@ def filter_conformers(
             if rms < rmsd_threshold:
                 is_unique = False
                 break
-        
+
         if is_unique:
             unique_confs.append((conf_id, energy, delta_ff))
             ref_ids.append(conf_id)
-            
+
             if top_n is not None and len(unique_confs) >= top_n:
-                logger.info(f"Raggiunto il limite top_n ({top_n}) conformeri unici da calcolare.")
+                logger.info(f"Reached top_n limit ({top_n}) of unique conformers to calculate.")
                 break
 
-    logger.info(f"Conformeri unici selezionati per calcolo DFT: {len(unique_confs)}")
+    logger.info(f"Unique conformers selected for DFT calculation: {len(unique_confs)}")
     return unique_confs
-
-
-from energyinator.geometry import parse_xyz_coords
 
 
 def deduplicate_post_dft(
@@ -318,14 +322,13 @@ def deduplicate_post_dft(
     rmsd_threshold: float = 0.15
 ) -> List["ConformerResult"]:
     """Deduplicates conformers after quantum geometry optimization.
-    
+
     If multiple starting structures collapsed into the same quantum potential energy well
-    (RMSD < rmsd_threshold), keeps only the lowest-energy conformer and increments its degeneracy.
+    (RMSD < rmsd_threshold), keeps only the lowest-energy conformer and increments its
+    collapsed_count (sampling duplicate counter — distinct from physical degeneracy g_i).
     """
     if rmsd_threshold <= 0 or len(conformer_results) <= 1:
         return conformer_results
-
-    from rdkit.Geometry import Point3D
 
     # Sort ascending by DFT energy (Hartree)
     sorted_confs = sorted(conformer_results, key=lambda c: c.dft_energy_hartree if c.dft_energy_hartree is not None else 1e9)
@@ -362,16 +365,16 @@ def deduplicate_post_dft(
                 break
 
         if collapsed_match is not None:
-            collapsed_match.degeneracy += 1
+            collapsed_match.collapsed_count += 1
             logger.info(
-                f"Conformero {c.conf_id} collassato su {collapsed_match.conf_id} "
-                f"(RMSD: {rms:.3f} < {rmsd_threshold} Å). Degenerazione: {collapsed_match.degeneracy}."
+                f"Conformer {c.conf_id} collapsed into {collapsed_match.conf_id} "
+                f"(RMSD: {rms:.3f} < {rmsd_threshold} Å). Collapsed duplicates: {collapsed_match.collapsed_count}."
             )
         else:
             unique_results.append(c)
             accepted_cids.append(cid)
 
-    logger.info(f"Deduplicazione post-DFT: {len(unique_results)} conformeri unici su {len(valid_confs)} calcolati.")
+    logger.info(f"Post-DFT deduplication: {len(unique_results)} unique conformers out of {len(valid_confs)} calculated.")
     return unique_results
 
 
@@ -379,7 +382,7 @@ def compute_pairwise_rmsd_matrix(
     smiles: str,
     conformer_results: List["ConformerResult"]
 ) -> Tuple[List[str], List[List[float]]]:
-    """Calcola la matrice di diversità RMSD simmetrico-allineata (tutti contro tutti) tra conformeri unici."""
+    """Computes the symmetry-aligned pairwise RMSD diversity matrix (all-vs-all) among unique conformers."""
     mol_base = Chem.MolFromSmiles(smiles)
     if mol_base is None:
         return [], []

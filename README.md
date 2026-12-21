@@ -1,243 +1,280 @@
 # Energyinator
 
-**Framework Ibrido ad Alta Efficienza per il Campionamento Conformazionale, Screening Semiempirico (GFN-xTB) e Chimica Quantistica (Psi4)**
+[![CI](https://github.com/sirfilips/energy-inator/actions/workflows/ci.yml/badge.svg)](https://github.com/sirfilips/energy-inator/actions/workflows/ci.yml)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
 
-Energyinator è una piattaforma integrata in Python progettata per automatizzare la ricerca conformazionale tridimensionale e la caratterizzazione quantomeccanica accurata di sistemi molecolari organici partendo da semplici stringhe SMILES o file di struttura. Il software implementa un **workflow gerarchico a 3 livelli** che massimizza il compromesso tra accuratezza scientifica e tempo computazionale, integrando:
+**High-Efficiency Hybrid Framework for Conformational Sampling, Semiempirical Screening (GFN-xTB), and Quantum Chemistry (Psi4)**
 
-1. **RDKit**: Generazione stocastica di conformeri (algoritmo ETKDGv3) e pre-rilassamento con campi di forze classici (**MMFF94 / UFF**).
-2. **GFN-xTB (Grimme Lab, Bonn)**: Raffinamento e filtraggio quantistico semiempirico preliminare ad altissima velocità (**GFN2-xTB / GFN1-xTB / GFN-FF**).
-3. **Psi4**: Calcolo quantomeccanico *ab initio* ad alta precisione (**DFT** con correzioni di dispersione empirica, **HF**, **MP2**), solvatazione implicita continua (IEFPCM) e frequenze vibrazionali.
+Energyinator is an integrated Python platform designed to automate three-dimensional conformational searching and accurate quantum-mechanical characterization of organic molecular systems starting from SMILES strings or structure files. It implements a **3-tier hierarchical workflow** that balances scientific accuracy against computational cost by combining:
 
-La piattaforma include un **Molecular Studio interattivo in Streamlit** dotato di editor 2D, visualizzatore 3D WebGL con rendering di **isosuperfici orbitaliche (HOMO/LUMO)**, scansioni di potenziale torsionale rilassate (PES 1D e mappe 2D), calcolo delle **proprietà macroscopiche medie d'insieme (Boltzmann)**, una **suite di benchmark e validazione scientifica** ed esportazione automatica per **cluster di calcolo HPC (ORCA e Gaussian)** conforme ai principi **FAIR**.
+1. **RDKit**: Stochastic conformer generation (ETKDGv3 algorithm) and classical force-field pre-relaxation (**MMFF94 / MMFF94s / UFF**).
+2. **GFN-xTB (Grimme Lab, Bonn)**: Fast intermediate semiempirical tight-binding quantum refinement and filtering (**GFN2-xTB / GFN1-xTB / GFN-FF**).
+3. **Psi4**: High-precision *ab initio* quantum chemistry (**DFT** with empirical dispersion corrections, **HF**, **MP2**), implicit continuum solvation (IEFPCM), and vibrational frequencies.
+
+The platform ships with an interactive **Streamlit Molecular Studio** featuring a 2D sketcher, a WebGL 3D viewer with **molecular orbital isosurfaces (HOMO/LUMO)**, relaxed torsional potential energy surface scans (**1D/2D PES** and **cyclic ring inversion**), **Boltzmann ensemble-averaged properties**, a **scientific benchmark & validation suite**, and automated **HPC/FAIR exports** (ORCA, Gaussian, multi-frame XYZ, and calculation recipes).
 
 ---
 
-## Architettura del Workflow a 3 Livelli
+## 3-Tier Workflow Architecture
 
 ```mermaid
 flowchart TD
-    SMILES["Codice SMILES / Struttura 2D"] --> Tier1["Livello 1: RDKit ETKDGv3"]
-    Tier1 --> RelaxFF["Pre-rilassamento MMFF94 / UFF"]
-    RelaxFF --> FilterFF["Filtro RMSD & Energy Window Classica"]
-    
-    FilterFF --> Tier2["Livello 2 (Opzionale): GFN-xTB"]
-    Tier2 --> RelaxXTB["Ottimizzazione Semiempirica GFN2-xTB"]
-    RelaxXTB --> FilterXTB["Filtro Window xTB & Riordino Energetico"]
-    
-    FilterXTB --> Tier3["Livello 3: Psi4 Quantum Engine"]
-    Tier3 --> DFT["Ottimizzazione Geometrica / Single Point DFT"]
-    DFT --> Dedupl["Deduplicazione RMSD Post-DFT"]
-    Dedupl --> Freq["Frequenze Vibrazionali & Termochimica (Gibbs ΔG°)"]
-    
-    Freq --> Ensemble["Proprietà Medie d'Insieme (Boltzmann) & S_conf"]
-    Ensemble --> HPC["Export HPC (ORCA .inp, Gaussian .gjf, Multi-XYZ, FAIR Recipe)"]
+    SMILES["SMILES String / 2D Structure"] --> Tier1["Tier 1: RDKit ETKDGv3"]
+    Tier1 --> RelaxFF["Pre-relaxation (MMFF94 / UFF)"]
+    RelaxFF --> FilterFF["RMSD Deduplication & Classical Energy Window"]
+
+    FilterFF --> Tier2["Tier 2 (Optional): GFN-xTB"]
+    Tier2 --> RelaxXTB["Semiempirical Optimization (GFN2-xTB)"]
+    RelaxXTB --> FilterXTB["xTB Energy Window & Re-ranking"]
+
+    FilterXTB --> Tier3["Tier 3: Psi4 Quantum Engine"]
+    Tier3 --> DFT["Geometry Optimization / Single-Point DFT"]
+    DFT --> Dedupl["Post-DFT RMSD Deduplication"]
+    Dedupl --> Freq["Vibrational Frequencies & Thermochemistry (Gibbs ΔG°)"]
+
+    Freq --> Ensemble["Boltzmann Ensemble Properties & S_conf"]
+    Ensemble --> HPC["HPC Exports (ORCA .inp, Gaussian .gjf, Multi-XYZ, FAIR Recipe)"]
 ```
 
 ---
 
-## Caratteristiche Principali
+## Key Features
 
-### 1. Campionamento e Filtraggio Conformazionale
-* **Generazione Stocastica Multithread**: Campionamento geometrico mediante l'algoritmo ETKDGv3 di RDKit con gestione di chiralità e anelli complessi.
-* **Supporto Campi di Forza Avanzati**: Pre-rilassamento geometrico con **MMFF94** (o MMFF94s), con fallback intelligente su **UFF**.
-* **Doppia Deduplicazione RMSD (Pre & Post-DFT)**: Eliminazione preventiva dei duplicati classici e rimozione post-calcolo quantistico dei conformeri collassati nello stesso minimo locale (`GetBestRMS` con automorfismi di simmetria).
-* **Riconoscimento Automatico di Stato Elettronico**: Rilevamento automatico della carica formale netta e della molteplicità di spin ($2S+1$), con opzione di override manuale.
+### 1. Conformational Sampling & Filtering
+* **Multithreaded Stochastic Generation**: 3D conformational sampling with RDKit's ETKDGv3 algorithm handling stereochemistry and complex ring systems.
+* **Classical Force Fields**: Pre-relaxation using **MMFF94** (or MMFF94s), with automatic fallback to **UFF** when parameters are unavailable.
+* **Dual RMSD Deduplication (Pre- & Post-DFT)**: Removes duplicate structures both before and after quantum optimization (`GetBestRMS` with symmetry automorphisms) to catch collapsed minima.
+* **Direct Conformer Energy Mode**: Evaluate single user-supplied conformers or explicit SMILES/structure lists directly without exploratory sampling or filtering.
+* **Automatic Electronic State Detection**: Infers net formal charge and spin multiplicity ($2S+1$) automatically, with manual override support.
 
-### 2. Tier Intermedio Semiempirico Quantistico (GFN-xTB)
-* **Integrazione Nativa con la suite xTB**: Implementazione dei metodi tight-binding del gruppo di Stefan Grimme (**GFN2-xTB**, GFN1-xTB, GFN-FF).
-* **Accelerazione Drastica del DFT**: I conformeri generati vengono pre-ottimizzati a livello semiempirico in pochi secondi; Psi4 riceve geometrie quantistiche già vicine al minimo reale, abbattendo il numero di cicli SCF e gradient steps.
-* **Filtraggio su Finestra Energetica xTB**: Esclusione automatica degli isomeri torsionali ad alta energia prima dei costosi calcoli DFT ab initio.
+### 2. Intermediate Semiempirical Quantum Tier (GFN-xTB)
+* **Native xTB Integration**: Supports Stefan Grimme's tight-binding suite (**GFN2-xTB**, GFN1-xTB, and GFN-FF).
+* **Accelerated DFT Convergence**: Pre-optimizes conformers semiempirically in seconds so Psi4 starts near true quantum minima, reducing SCF cycles and optimization steps.
+* **xTB Energy-Window Filtering**: Discards high-energy rotamers before running expensive *ab initio* DFT calculations.
 
-### 3. Motore Quantistico Psi4 (DFT & Ab Initio)
-* **Ampia Scelta di Funzionali e Basi**: DFT ibrida (`B3LYP`, `wB97X-D`, `PBE`), metodi ab-initio (`HF`, `MP2`) combinabili con set di basi standard (`6-31G(d)`, `6-311+G(d,p)`, `def2-SVP`, `3-21G`, `STO-3G`).
-* **Modello di Solvatazione Implicita (IEFPCM)**: Simulazione continua del dielettrico in fase liquida per acqua, cloroformio, DMSO, metanolo, toluene, acetonitrile e diclorometano.
-* **Termochimica Vibrazionale Completa**: Calcolo delle frequenze armoniche per determinare l'energia di punto zero (ZPVE), l'entalpia ($H$), l'entropia molecolare ($S$) e l'energia libera reale di Gibbs ($\Delta G^\circ_{298}$).
+### 3. Psi4 Quantum Engine (DFT & *Ab Initio*)
+* **Broad Method & Basis Support**: Hybrid DFT (`B3LYP`, `wB97X-D`, `PBE`), *ab initio* (`HF`, `MP2`) paired with standard basis sets (`6-31G(d)`, `6-311+G(d,p)`, `def2-SVP`, `3-21G`, `STO-3G`).
+* **Implicit Solvation (IEFPCM)**: Dielectric continuum solvation for water, chloroform, DMSO, methanol, toluene, acetonitrile, and dichloromethane.
+* **Vibrational Thermochemistry**: Computes harmonic frequencies for zero-point vibrational energy (ZPVE), enthalpy ($H$), entropy ($S$), and Gibbs free energy ($\Delta G^\circ_{298}$).
 
-### 4. Termodinamica d'Insieme (Ensemble Averaging)
-* **Medie di Boltzmann Osservabili Sperimentalmente**: Calcolo delle proprietà macroscopiche medie ponderate sulla distribuzione statistica dei conformeri:
-  $$\langle \mu \rangle = \sum_i p_i \mu_i \quad (\text{Dipolo medio osservabile}) \qquad \langle \text{Gap} \rangle = \sum_i p_i \Delta E_{\text{HOMO-LUMO}, i}$$
-* **Entropia Conformazionale di Miscelamento ($S_{\text{conf}}$)**: Quantificazione del contributo entropico derivante dalla flessibilità molecolare:
+### 4. Ensemble Thermodynamics
+* **Boltzmann-Weighted Observables**: Computes macroscopic ensemble averages weighted over equilibrium conformer populations:
+  $$\langle \mu \rangle = \sum_i p_i \mu_i \quad (\text{Average dipole moment}) \qquad \langle \text{Gap} \rangle = \sum_i p_i \Delta E_{\text{HOMO-LUMO}, i}$$
+* **Conformational Mixing Entropy ($S_{\text{conf}}$)**: Quantifies the entropic stabilization from molecular flexibility:
   $$S_{\text{conf}} = -R \sum_{i=1}^{N} p_i \ln p_i, \quad \Delta G_{\text{conf}} = -T S_{\text{conf}}$$
-* **Gestione degli Stati Degeneri ($g_i$)**: Raggruppamento termodinamico di microstati degeneri per simmetria per calcolare le reali popolazioni di Boltzmann d'equilibrio.
+* **Degeneracy Handling ($g_i$)**: Accounts for collapsed/symmetry-equivalent microstates when computing Boltzmann populations.
 
-### 5. Visualizzazione 3D & Isosuperfici Orbitaliche (HOMO / LUMO)
-* **Rendering Volumetrico Orbitali Molecolari**: Generazione automatica di file volumetrici Cube Psi4 (`CubeProperties`) e rendering tridimensionale interattivo delle superfici dei lobi d'onda orbitalici (positivo in blu, negativo in rosso) con isovalore e trasparenza configurabili.
-* **Sovrapposizione Geometrica (Conformer Overlay)**: Allineamento con rotazione e traslazione ottimale di Kabsch (SVD) per confrontare visivamente ciascun conformero eccitato rispetto al minimo globale.
-* **Ispettore Geometrico Integrato (Anti-Avogadro)**: Misurazione interattiva istantanea di distanze di legame (Å), angoli di valenza (°) e angoli diedri (°) con evidenziazione grafica degli atomi cliccati nel viewer.
+### 5. 3D Visualization & Orbital Isosurfaces (HOMO / LUMO)
+* **Volumetric Molecular Orbital Rendering**: Generates Psi4 Gaussian Cube files and renders interactive 3D orbital lobes (positive in blue, negative in red) with adjustable isovalue and opacity.
+* **Conformer Overlay**: Kabsch (SVD) optimal rigid-body alignment to visually compare any conformer against the global minimum.
+* **Integrated Geometry Inspector**: Measure bond distances (Å), valence angles (°), and dihedral angles (°) directly on calculated coordinates.
 
-### 6. Scansione Torsionale Rilassata (PES 1D e 2D)
-* **Auto-Rilevamento Legami Rotatabili**: Identificazione algoritmica automatica di tutti i legami singoli $sp^3-sp^3$ o $sp^3-sp^2$ flessibili della molecola.
-* **1D Relaxed PES Scan**: Calcolo continuo della curva energetica torsionale da $0^\circ$ a $360^\circ$ con rilassamento geometrico vincolato per rimuovere picchi sterici artificiali.
-* **Mappe di Potenziale 2D (Ramachandran-like)**: Superfici 3D e mappe di contorno 2D interattive per esplorare coppie di rotori molecolari accoppiati.
+### 6. Relaxed Torsional Scans (1D/2D PES & Ring Inversion)
+* **Auto-Detection of Rotatable Bonds & Rings**: Automatically identifies flexible single bonds and cyclic substructures (4-membered and larger).
+* **1D Relaxed PES Scan with Live 3D Hover**: Scans dihedrals from 0° to 360° with synchronized Plotly + 3Dmol.js playback.
+* **2D Potential Energy Maps (Ramachandran-like)**: Interactive 2D contour maps and 3D surfaces for coupled dihedral pairs.
+* **Cyclic Ring Inversion & Puckering**: Cremer-Pople-inspired 6-membered ring inversion (Chair → Half-Chair → Twist ↔ Boat → Inverted Chair) plus generic endocyclic scans for rings of arbitrary size.
 
-### 7. Validazione Scientifica & Suite di Benchmark
-* **Sistemi di Riferimento della Letteratura Accademica**:
-  * **$n$-Butano**: Equilibrio torsionale Anti vs Gauche ($\Delta E_{\text{ref}} = 0.86\text{ kcal/mol}$, $\text{CCSD(T)/CBS}$, Dixon et al. 2000).
-  * **1,2-Etandiolo**: Rottura del legame a idrogeno intramolecolare Gauche chelato vs Anti esteso ($\Delta E_{\text{ref}} = 1.95\text{ kcal/mol}$, Howard & Jardon 1998).
-  * **Cicloesano**: Inversione d'anello Sedia vs Barca-Ritorta ($\Delta E_{\text{ref}} = 5.50\text{ kcal/mol}$, Squillacote et al. JACS).
-* **Tracciamento Geometrico Automatico**: Identificazione dei conformeri target mediante misura degli angoli diedri caratteristici.
-* **Reportistica Scientifica Esportabile**: Calcolo del Mean Absolute Error (MAE in kcal/mol), tabella CSV arricchita e relazione metodologica in Markdown (.md) pronta per pubblicazioni e tesi.
+### 7. Scientific Validation & Benchmark Suite
+* **Curated Literature Reference Systems**:
+  * **$n$-Butane**: Anti vs Gauche torsional equilibrium ($\Delta E_{\text{ref}} = 0.86\text{ kcal/mol}$, CCSD(T)/CBS, Dixon et al. 2000).
+  * **1,2-Ethanediol**: Intramolecular H-bond breaking Gauche vs Anti ($\Delta E_{\text{ref}} = 1.95\text{ kcal/mol}$, Howard & Jardon 1998).
+  * **Cyclohexane**: Chair vs Twist-Boat ring inversion ($\Delta E_{\text{ref}} = 5.50\text{ kcal/mol}$, Squillacote et al. 1975).
+* **Automated Geometric Tracking**: Classifies target conformers using characteristic dihedral angles.
+* **Exportable Reports**: Computes Mean Absolute Error (MAE in kcal/mol) and generates annotated CSV and Markdown reports.
 
-### 8. Interoperabilità FAIR & Cluster HPC
-* **Generatore di Input per ORCA (`.inp`)**: Creazione di job per il software ORCA (`! B3LYP 6-31G(d) Opt TightSCF Grid5`, blocchi `%maxcore`, coordinate del minimo globale).
-* **Generatore di Input per Gaussian (`.gjf` / `.com`)**: Route section con `%mem`, `%nprocshared`, coordinate e opzioni solvente.
-* **Traiettoria Multi-Frame XYZ**: File `.xyz` concatenato compatibile nativamente con PyMOL, VMD, Avogadro, ChimeraX e Ovito per animare l'insieme conformazionale.
-* **Metadati FAIR (`calculation_recipe.json`)**: Ricetta strutturata conforme ai principi FAIR che registra le versioni software, l'hardware, i tempi di calcolo e i parametri di convergenza.
-* **Bundle Completo ZIP**: Download con un clic di tutti i risultati, grafici, coordinate e file di calcolo HPC in un unico archivio.
+### 8. FAIR Interoperability & HPC Exports
+* **ORCA Input Generator (`.inp`)**: Ready-to-run input templates with dispersion, `%pal`, `%maxcore`, solvation, and optimized coordinates.
+* **Gaussian Input Generator (`.gjf`)**: Route section with `%chk`, `%mem`, `%nprocshared`, coordinates, and PCM options.
+* **Multi-Frame XYZ Trajectory**: Concatenated `.xyz` ensemble compatible with PyMOL, VMD, Avogadro, ChimeraX, and Ovito.
+* **FAIR Run Recipe (`calculation_recipe.json`)**: Structured metadata capturing software versions, platform details, parameters, and ensemble summary statistics.
+* **Full ZIP Bundle**: One-click download containing all geometries, tables, HPC templates, recipe JSON, and scientific summary report.
 
-### 9. Editor Molecolare 2D Integrato (Ketcher) & PubChem Resolver
-* **Ketcher 2D integrato**: Disegna e modifica strutture molecolari direttamente nell'interfaccia web, sincronizzate in tempo reale con lo SMILES.
-* **Risolutore Nomi PubChem**: Digita un nome comune o commerciale (es. *ibuprofene*, *aspirina*, *taxolo*) per importare istantaneamente la struttura chimica ufficiale.
+### 9. 2D Molecular Editor (Ketcher) & PubChem Resolver
+* **Integrated Ketcher 2D Sketcher**: Draw and edit molecules directly inside the web interface with live SMILES synchronization.
+* **PubChem Name Resolver**: Look up molecules by common name (e.g., *ibuprofen*, *aspirin*, *caffeine*) to fetch canonical SMILES via PubChem, NCBI E-utilities, and NIH Cactus.
 
 ---
 
-## Requisiti di Sistema
+## System Requirements
 
-| Requisito | Minimo | Consigliato |
+| Requirement | Minimum | Recommended |
 | :--- | :--- | :--- |
-| **Sistema Operativo** | Windows 10/11 (64-bit), Linux (x86_64), macOS | Windows 11 o Linux Ubuntu 22.04+ |
+| **Operating System** | Windows 10/11 (64-bit), Linux (x86_64), macOS | Windows 11 or Ubuntu 22.04+ |
 | **Python** | 3.10 | 3.10 – 3.12 |
-| **Gestore Pacchetti** | Miniconda o Anaconda | Miniconda |
+| **Package Manager** | Miniconda or Anaconda | Miniconda |
 | **RAM** | 8 GB | 16 GB+ |
-| **CPU** | Quad-Core | 8+ Core (multithreading per Psi4, xTB e RDKit) |
-| **Spazio su Disco** | 5 GB | 10 GB+ |
+| **CPU** | Quad-Core | 8+ Cores (multithreading for Psi4, xTB, and RDKit) |
+| **Disk Space** | 5 GB | 10 GB+ |
 
 ---
 
-## Installazione Rapida
+## Quick Installation
 
-### 1. Clonazione del Repository
+### 1. Clone the Repository
 ```bash
 git clone https://github.com/sirfilips/energy-inator.git
 cd energy-inator
 ```
 
-### 2. Creazione dell'Ambiente Conda con tutte le dipendenze
-L'ambiente include Python, Psi4, RDKit e la suite semiempirica GFN-xTB:
+### 2. Create the Conda Environment
+The environment file installs Python, Psi4, RDKit, GFN-xTB, and GUI dependencies:
 
 ```bash
 conda env create --prefix .\.venv -f environment.yml
 conda activate .\.venv
 ```
 
-Se disponi già di un ambiente Conda attivo:
+If you already have an active Conda environment:
 ```bash
 conda install -c conda-forge psi4 rdkit xtb
-pip install -r requirements.txt  # o pip install streamlit plotly py3dmol openpyxl tqdm streamlit-ketcher
+pip install streamlit plotly py3dmol openpyxl tqdm streamlit-ketcher requests
 ```
 
 ---
 
-## Utilizzo
+## Usage
 
-### Interfaccia Grafica Web (Streamlit Molecular Studio)
+### Web Graphical Interface (Streamlit Molecular Studio)
 
-Puoi avviare l'applicazione semplicemente facendo doppio clic sul file batch:
-```text
-avvia_gui.bat
+After installing the package (`pip install --no-deps -e .`), launch the GUI cross-platform from any terminal:
+```bash
+energyinator-gui
 ```
 
-Oppure da terminale:
+On Windows, you can also double-click the launcher script:
+```text
+launch_gui.bat
+```
+
+Or invoke Streamlit directly:
 ```bash
 streamlit run app_gui.py
 ```
 
-L'interfaccia grafica è suddivisa in 5 schede specializzate:
+The GUI is organized into 5 specialized tabs:
 
-1. **Struttura 3D e Geometria**:
-   * Visualizzazione interattiva WebGL 3D (rotazione, zoom e traslazione).
-   * **Isosuperficie Orbitale**: Rendering 3D volumetrico del **HOMO** o **LUMO** con isovalore e trasparenza regolabili.
-   * **Ispettore Geometrico**: Misura distanze (Å), angoli (°) e diedri (°) cliccando sugli atomi.
-   * **Conformer Overlay**: Allineamento Kabsch per sovrapporre qualsiasi rotamero al minimo globale.
-2. **Scansione Torsionale (PES 1D e Mappa 2D)**:
-   * Scansione potenziale 1D (rigida o vincolata rilassata) attorno a diedri selezionati con slider animato.
-   * Mappa di contorno 2D e superficie 3D tipo Ramachandran per coppie di rotori.
-3. **Analisi Energetica, Popolazioni ed Ensemble Thermodynamics**:
-   * **Hero Summary**: Sintesi esecutiva con grandezze medie macroscopiche ($\langle\mu\rangle$, $\langle\text{Gap}\rangle$).
-   * Diagramma a barre energetico ($\Delta E$ e $\Delta G^\circ$) e grafico a ciambella delle popolazioni di Boltzmann.
-   * Scheda per il calcolo dell'**entropia conformazionale ($S_{\text{conf}}$)** e del termine libero $-TS_{\text{conf}}$.
-4. **Tabella Dati ed Esportazione (HPC & FAIR)**:
-   * Tabella completa di tutti i conformeri con energie relative, polarità, gap e conformazioni.
-   * Download Excel (`.xlsx`), file coordinata `.xyz` del minimo globale e traiettoria `.xyz` multi-frame.
-   * Download job pronti per il supercalcolo: **ORCA** (`.inp`) e **Gaussian** (`.gjf`).
-   * Download file metadati di riproducibilità scientifica (`calculation_recipe.json`).
-   * Download pacchetto compresso **ZIP completo**.
-5. **Log di Calcolo**:
-   * Registro di esecuzione in tempo reale e log scientifico dettagliato di Psi4 (`psi4_output.dat`).
+1. **3D Structure & Geometry**:
+   * Interactive WebGL 3D viewer (rotate, zoom, pan).
+   * **Orbital Isosurface**: Volumetric 3D rendering for **HOMO** / **LUMO** and adjacent orbitals with adjustable isovalue and opacity.
+   * **Geometry Inspector**: Measure distances (Å), bond angles (°), and dihedrals (°).
+   * **Conformer Overlay**: Kabsch alignment comparing any conformer against the global minimum.
+2. **Torsional Scan (PES)**:
+   * 1D relaxed or rigid torsional scan with live hover-linked 3D preview and playback slider.
+   * 2D Ramachandran-like contour map and 3D potential energy surface for coupled rotors.
+   * Cyclic ring inversion (Cremer-Pople 6-membered rings) and generic endocyclic scans.
+3. **Energetics & Populations**:
+   * Relative energy bar chart ($\Delta E$) and Boltzmann population donut chart.
+   * **Ensemble Thermodynamics** card with $\langle\mu\rangle$, $\langle\text{Gap}\rangle$, conformational entropy ($S_{\text{conf}}$), and $-TS_{\text{conf}}$.
+   * Dipole moments, pairwise RMSD diversity heatmap, and HOMO-LUMO reactivity diagram.
+4. **Data Table & Export**:
+   * Complete sortable conformer table with energies, populations, electronic properties, and file names.
+   * Downloads for Excel (`.xlsx`), global minimum `.xyz`, multi-frame `.xyz` trajectory, **ORCA** (`.inp`), **Gaussian** (`.gjf`), `calculation_recipe.json`, and the complete **ZIP** bundle.
+5. **Calculation Logs**:
+   * Live execution `run.log` and raw Psi4 output (`psi4_output.dat`).
 
 ---
 
-## Opzioni da Riga di Comando (CLI)
+## Command-Line Interface (CLI)
 
-Energyinator può essere eseguito anche via terminale in modalità singola o batch (utile per cluster o elaborazioni massive):
+Energyinator can be executed headlessly for scripting, HPC clusters, or batch jobs:
 
 ```bash
-# Esecuzione standard con B3LYP/6-31G(d)
+# Standard conformational search with B3LYP/6-31G(d)
 python -m energyinator.cli "CCCC" -n 30 -m b3lyp -b 6-31G(d)
 
-# Workflow gerarchico a 3 livelli con pre-filtraggio semiempirico GFN2-xTB
+# 3-tier hierarchical workflow with semiempirical GFN2-xTB pre-screening
 python -m energyinator.cli "CCO" -n 50 --use-xtb --xtb-method gfn2 --xtb-window 6.0 --top-n 5
 
-# Calcolo con solvatazione implicita in acqua e termochimica di Gibbs
-python -m energyinator.cli "c1ccccc1O" --solvent water --frequencies -o ./risultati_fenolo
+# Implicit aqueous solvation and Gibbs free energy thermochemistry
+python -m energyinator.cli "c1ccccc1O" --solvent water --frequencies -o ./phenol_results
+
+# Direct energy evaluation of explicit conformers/isomers from a file
+python -m energyinator.cli --direct --direct-list-file isomers.smi -m wb97x-d -b def2-SVP
 ```
 
-### Tabella Completa degli Argomenti CLI
+### CLI Argument Reference
 
-| Parametro | Breve | Default | Descrizione |
+| Flag | Short | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `smiles` | Posizionale | `None` | Stringa SMILES della molecola target |
-| `--input-file` | `-f` | `None` | File `.txt` con lista di SMILES per elaborazione batch |
-| `--n-conformers` | `-n` | `50` | Numero di conformeri stocastici da campionare |
-| `--rmsd-threshold`| `-r` | `0.20` | Soglia RMSD classica (Å) per deduplicazione RDKit |
-| `--post-dft-rmsd` | | `0.15` | Soglia RMSD (Å) post-DFT per deduplicare minimi collassati |
-| `--ff` | | `mmff94` | Campo di forze classico (`mmff94`, `mmff94s`, `uff`) |
-| `--energy-window` | `-w` | `10.0` | Finestra energetica FF in kcal/mol (0 per disattivare) |
-| `--top-n` | | `None` | Limite massimo di conformeri unici inviati a Psi4 |
-| `--use-xtb` | | `False` | **Abilita il tier intermedio semiempirico GFN-xTB** |
-| `--xtb-method` | | `gfn2` | Metodo semiempirico (`gfn2`, `gfn1`, `gfnff`) |
-| `--xtb-sp` | | `False` | Esegue solo Single-Point xTB anziché rilassamento geometrico |
-| `--xtb-window` | | `6.0` | Finestra energetica xTB in kcal/mol per filtraggio pre-DFT |
-| `--xtb-top-n` | | `None` | Numero massimo di conformeri xTB da inoltrare al DFT |
-| `--method` | `-m` | `b3lyp` | Metodo quantistico (`b3lyp`, `wb97x-d`, `pbe`, `hf`, `mp2`) |
-| `--basis` | `-b` | `6-31G(d)` | Basis set per Psi4 (`6-31G(d)`, `6-311+G(d,p)`, `def2-SVP`, ecc.) |
-| `--solvent` | | `None` | Solvente implicito PCM (`water`, `chloroform`, `dmso`, ecc.) |
-| `--frequencies` | | `False` | Calcola frequenze vibrazionali e $\Delta G^\circ$ di Gibbs |
-| `--threads` | `-t` | `8` | Numero di thread CPU per il calcolo parallelo |
-| `--memory` | | `'8 GB'` | Quantitativo massimo di RAM per Psi4 |
-| `--sp-only` | | `False` | Solo Single-Point invece di ottimizzazione di geometria |
-| `--charge` | | `Auto` | Carica formale molecolare forzata |
-| `--multiplicity` | | `Auto` | Molteplicità di spin forzata |
-| `--temp` | | `298.15` | Temperatura in Kelvin per la statistica di Boltzmann |
-| `--output-dir` | `-o` | `output/` | Directory personalizzata di salvataggio |
+| `smiles` | Positional | `None` | SMILES string of the target molecule |
+| `--input-file` | `-f` | `None` | Text file containing a list of SMILES for batch runs |
+| `--direct` | | `False` | Evaluate specified SMILES/conformers directly without conformational search |
+| `--direct-list-file` | | `None` | JSON or text file (`.smi`/`.txt`) with conformers and optional labels for direct mode |
+| `--no-ff-opt` | | `False` | In direct mode, skip Force Field pre-relaxation |
+| `--n-conformers` | `-n` | `50` | Number of initial stochastic conformers to generate |
+| `--rmsd-threshold` | `-r` | `0.20` | Classical RMSD threshold (Å) for RDKit deduplication |
+| `--post-dft-rmsd` | | `0.15` | Post-DFT RMSD threshold (Å) to deduplicate collapsed minima |
+| `--ff` | | `mmff94` | Classical force field (`mmff94`, `mmff94s`, `uff`) |
+| `--energy-window` | `-w` | `10.0` | FF energy window in kcal/mol (`0` to disable) |
+| `--top-n` | | `None` | Maximum number of unique conformers forwarded to Psi4 |
+| `--use-xtb` | | `False` | **Enable the intermediate semiempirical GFN-xTB tier** |
+| `--xtb-method` | | `gfn2` | Semiempirical method (`gfn2`, `gfn1`, `gfnff`) |
+| `--xtb-sp` | | `False` | Run single-point xTB instead of geometry optimization |
+| `--xtb-window` | | `6.0` | xTB energy window in kcal/mol for pre-DFT filtering |
+| `--xtb-top-n` | | `None` | Maximum number of xTB conformers forwarded to DFT |
+| `--method` | `-m` | `b3lyp` | Quantum method (`b3lyp`, `wb97x-d`, `pbe`, `hf`, `mp2`) |
+| `--basis` | `-b` | `6-31G(d)` | Basis set for Psi4 (`6-31G(d)`, `6-311+G(d,p)`, `def2-SVP`, etc.) |
+| `--solvent` | | `None` | Implicit PCM solvent (`water`, `chloroform`, `dmso`, etc.) |
+| `--frequencies` | | `False` | Compute vibrational frequencies and Gibbs free energy ($\Delta G^\circ$) |
+| `--threads` | `-t` | `8` | Number of CPU threads for parallel calculations |
+| `--memory` | | `'8 GB'` | Maximum RAM allocated to Psi4 |
+| `--sp-only` | | `False` | Single-point energy only instead of geometry optimization |
+| `--charge` | | `Auto` | Override formal molecular charge |
+| `--multiplicity` | | `Auto` | Override spin multiplicity |
+| `--temp` | | `298.15` | Temperature in Kelvin for Boltzmann statistics |
+| `--output-dir` | `-o` | `output/` | Custom output directory |
 
 ---
 
-## Test Unitari e Controllo Qualità
+## Unit Tests
 
-Il framework include una suite completa di 30 test unitari automatizzati basati su `pytest` che coprono tutti i moduli critici (generazione conformeri, xTB, chimica quantistica Psi4, calcolo orbitali cubici, geometria Kabsch, scansione PES, termodinamica d'insieme, benchmark e interoperabilità FAIR):
+The repository includes an automated unit test suite covering conformer generation, GFN-xTB integration, Psi4 calculations, orbital cube generation, Kabsch geometry alignment, 1D/2D PES & ring inversion scans, ensemble thermodynamics, benchmarking, direct energy mode, and FAIR exports:
 
 ```bash
-# Esecuzione della suite completa di test
 python -m pytest -v
 ```
 
 ---
 
-## Riferimenti Bibliografici e Citazioni
+## References & Citations
 
-Se utilizzi **Energyinator** per attività di ricerca, tesi di laurea o pubblicazioni, si prega di citare gli strumenti teorici e computazionali alla base della piattaforma:
+If you use **Energyinator** in research, theses, or publications, please cite the underlying computational methods and software:
 
 * **RDKit**: Landrum, G. et al. *RDKit: Open-source cheminformatics*. [https://www.rdkit.org](https://www.rdkit.org)
 * **Psi4**: Smith, D. G. A. et al. *Psi4 1.4: Open-Source Software for High-Throughput Quantum Chemistry*. *J. Chem. Phys.* **2020**, 152, 184108.
 * **GFN-xTB**: Bannwarth, C.; Ehlert, S.; Grimme, S. *GFN2-xTB—An Accurate and Broadly Parametrized Self-Consistent Tight-Binding Quantum Chemical Method*. *J. Chem. Theory Comput.* **2019**, 15, 3, 1652–1671.
-* **Algoritmo ETKDGv3**: Wang, S.; Riniker, S. *Better Informed Distance Geometry: Using Classical Molecular Dynamics to Improve RDKit's Conformation Generation*. *J. Chem. Inf. Model.* **2020**, 60, 4, 2044–2058.
-* **Allineamento Kabsch**: Kabsch, W. *A solution for the best rotation to relate two sets of vectors*. *Acta Cryst. A* **1976**, 32, 922–923.
+* **ETKDGv3 Algorithm**: Wang, S.; Riniker, S. *Better Informed Distance Geometry: Using Classical Molecular Dynamics to Improve RDKit's Conformation Generation*. *J. Chem. Inf. Model.* **2020**, 60, 4, 2044–2058.
+* **Kabsch Alignment**: Kabsch, W. *A solution for the best rotation to relate two sets of vectors*. *Acta Cryst. A* **1976**, 32, 922–923.
 * **FAIR Guiding Principles**: Wilkinson, M. D. et al. *The FAIR Guiding Principles for scientific data management and stewardship*. *Sci. Data* **2016**, 3, 160018.
 
 ---
 
-## Licenza
+## How to Cite
 
-Questo progetto è distribuito sotto licenza **MIT License** - vedi il file [LICENSE](LICENSE) per i dettagli.
+If you use **Energyinator** in research, education, or publications, please cite the software using the metadata in [CITATION.cff](CITATION.cff):
 
+```bibtex
+@software{zanardi2026energyinator,
+  author       = {Zanardi, Filippo},
+  title        = {Energyinator: Hybrid 3-Tier Framework for Conformational Sampling, Semiempirical Screening (GFN-xTB), and Quantum Chemistry (Psi4)},
+  version      = {1.1.0},
+  year         = {2026},
+  license      = {MIT},
+  url          = {https://github.com/sirfilips/energy-inator}
+}
+```
+
+---
+
+## Contributing & Changelog
+
+Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request. Release notes are tracked in [CHANGELOG.md](CHANGELOG.md).
+
+---
+
+## License
+
+This project is distributed under the **MIT License** — see the [LICENSE](LICENSE) file for details.

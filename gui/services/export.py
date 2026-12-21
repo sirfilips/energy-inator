@@ -82,23 +82,23 @@ def create_zip_bundle(res: CalculationResult) -> bytes:
         # Include FAIR computational chemistry files if available on disk or generate them
         if res.conformers:
             best_conf = res.conformers[0]
-            
+
             # ORCA input
-            orca_file = os.path.join(res.output_dir, "input_orca_minimo.inp")
+            orca_file = os.path.join(res.output_dir, "orca_min_energy.inp")
             if os.path.exists(orca_file):
-                zf.write(orca_file, arcname="input_orca_minimo.inp")
+                zf.write(orca_file, arcname="orca_min_energy.inp")
             else:
-                zf.writestr("input_orca_minimo.inp", generate_orca_input(
+                zf.writestr("orca_min_energy.inp", generate_orca_input(
                     best_conf, method=res.method, basis=res.basis, solvent=res.solvent,
                     charge=res.formal_charge, multiplicity=res.spin_multiplicity
                 ))
 
             # Gaussian input
-            gau_file = os.path.join(res.output_dir, "input_gaussian_minimo.gjf")
+            gau_file = os.path.join(res.output_dir, "gaussian_min_energy.gjf")
             if os.path.exists(gau_file):
-                zf.write(gau_file, arcname="input_gaussian_minimo.gjf")
+                zf.write(gau_file, arcname="gaussian_min_energy.gjf")
             else:
-                zf.writestr("input_gaussian_minimo.gjf", generate_gaussian_input(
+                zf.writestr("gaussian_min_energy.gjf", generate_gaussian_input(
                     best_conf, method=res.method, basis=res.basis, solvent=res.solvent,
                     charge=res.formal_charge, multiplicity=res.spin_multiplicity
                 ))
@@ -125,38 +125,41 @@ def create_zip_bundle(res: CalculationResult) -> bytes:
         g_conf = getattr(res, "conformational_free_energy_kcalmol", None)
 
         calc_mode = getattr(res, "calculation_mode", "search")
-        mode_desc = "Calcolo Diretto (Conformeri Specifici)" if calc_mode == "direct" else "Ricerca Conformazionale (Esplorativa)"
+        mode_desc = "Direct Calculation (Specific Conformers)" if calc_mode == "direct" else "Conformational Search (Exploratory)"
         report_lines = [
             "=" * 65,
-            "ENERGY-INATOR - REPORT SCIENTIFICO DI MODELLISTICA CONFORMAZIONALE",
+            "ENERGYINATOR - CONFORMATIONAL MODELING SCIENTIFIC REPORT",
             "=" * 65,
-            f"Data di calcolo: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
-            f"Modalità di calcolo: {mode_desc}",
-            f"SMILES bersaglio: {res.smiles}",
-            f"Livello di Teoria: {res.method.upper()} / {res.basis}",
-            f"Campo di Forze: {res.force_field.upper()}",
-            f"Solvente PCM: {res.solvent if res.solvent else 'Fase gassosa (Vuoto)'}",
-            f"Conformeri input/generati: {res.total_generated} | Calcolati DFT: {res.calculated_dft} | Unici DFT: {res.unique_dft}",
-            f"Energia Minima: {res.min_energy_hartree:.6f} Eh ({res.min_energy_kcalmol:.2f} kcal/mol)",
-            f"Tempo di calcolo: {res.elapsed_time:.1f} s",
+            f"Calculation date: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+            f"Calculation mode: {mode_desc}",
+            f"Target SMILES: {res.smiles}",
+            f"Level of Theory: {res.method.upper()} / {res.basis}",
+            f"Requested Method: {getattr(res, 'requested_method', None) or res.method}"
+            + (" (fallback occurred)" if getattr(res, "method_fallback_occurred", False) else ""),
+            f"Force Field: {res.force_field.upper()}",
+            f"PCM Solvent: {res.solvent if res.solvent else 'Gas phase (Vacuum)'}",
+            f"Temperature: {getattr(res, 'temperature_k', 298.15):.2f} K | Random Seed: {getattr(res, 'random_seed', None)}",
+            f"Input/Generated conformers: {res.total_generated} | DFT calculated: {res.calculated_dft} | DFT unique: {res.unique_dft}",
+            f"Lowest Energy: {res.min_energy_hartree:.6f} Eh ({res.min_energy_kcalmol:.2f} kcal/mol)",
+            f"Elapsed time: {res.elapsed_time:.1f} s",
             "",
-            "OSSERVABILI MACROSCOPICI D'INSIEME (BOLTZMANN WEIGHTED):",
-            f"  - Momento di Dipolo medio <mu>: {f'{ens_dip:.2f} Debye' if ens_dip is not None else 'N/A'}",
-            f"  - Band Gap medio <HOMO-LUMO>:   {f'{ens_gap:.2f} eV' if ens_gap is not None else 'N/A'}",
-            f"  - Entropia conformazionale S_conf: {f'{s_conf:.2f} cal/(mol*K)' if s_conf is not None else 'N/A'}",
-            f"  - Stabilizzazione libera (-T*S_conf): {f'{g_conf:.3f} kcal/mol' if g_conf is not None else 'N/A'}",
+            "MACROSCOPIC ENSEMBLE OBSERVABLES (BOLTZMANN WEIGHTED):",
+            f"  - Mean Dipole Moment <mu>:          {f'{ens_dip:.2f} Debye' if ens_dip is not None else 'N/A'}",
+            f"  - Mean Band Gap <HOMO-LUMO>:        {f'{ens_gap:.2f} eV' if ens_gap is not None else 'N/A'}",
+            f"  - Conformational Entropy S_conf:    {f'{s_conf:.2f} cal/(mol*K)' if s_conf is not None else 'N/A'}",
+            f"  - Free Energy Term (-T*S_conf):     {f'{g_conf:.3f} kcal/mol' if g_conf is not None else 'N/A'}",
             "",
-            "DETTAGLIO CONFORMERI:",
-            f"{'Struttura':<16} {'Energia (Eh)':<16} {'Delta E (kcal/mol)':<20} {'Popolazione (%)':<16} {'Degenerazione':<14}"
+            "CONFORMER DETAILS:",
+            f"{'Structure':<16} {'Energy (Eh)':<16} {'Delta E (kcal/mol)':<20} {'Population (%)':<16} {'Degeneracy':<14}"
         ]
         for c in res.conformers:
             e_str = f"{c.dft_energy_hartree:.6f}" if c.dft_energy_hartree is not None else "N/A"
             de_str = f"{c.delta_dft_kcalmol:.2f}" if c.delta_dft_kcalmol is not None else "N/A"
             pop_str = f"{c.boltzmann_pop:.1f}" if c.boltzmann_pop is not None else "N/A"
             report_lines.append(f"{c.display_name:<16} {e_str:<16} {de_str:<20} {pop_str:<16} {c.degeneracy:<14d}")
-        
+
         report_lines.append("=" * 65)
-        zf.writestr("report_scientifico.txt", "\n".join(report_lines))
-    
+        zf.writestr("scientific_report.txt", "\n".join(report_lines))
+
     buf.seek(0)
     return buf.getvalue()

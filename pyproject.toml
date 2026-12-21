@@ -4,30 +4,79 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "energyinator"
-version = "0.3.0"
+version = "1.1.0"
 authors = [
     { name = "Filippo Zanardi" }
 ]
-description = "Conformer generation and quantum chemistry energy calculation pipeline using RDKit and Psi4"
+description = "Hybrid 3-tier framework for conformational sampling, semiempirical screening (GFN-xTB), and quantum chemistry (Psi4)"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
+keywords = [
+    "computational-chemistry",
+    "quantum-chemistry",
+    "conformer-search",
+    "rdkit",
+    "psi4",
+    "xtb",
+    "dft",
+    "streamlit"
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Education",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Chemistry",
+    "Topic :: Scientific/Engineering :: Visualization"
+]
 dependencies = [
-    "rdkit>=2023.03",
+    "numpy>=1.24.0",
     "pandas>=1.5.0",
     "tqdm>=4.64.0",
     "openpyxl>=3.0.0",
     "requests>=2.28.0",
+    "rdkit>=2023.03"
+]
+
+[project.optional-dependencies]
+gui = [
+    "streamlit>=1.30.0",
+    "plotly>=5.18.0",
+    "py3Dmol>=2.0.0",
     "streamlit-ketcher>=0.0.1"
 ]
+dev = [
+    "pytest>=7.4.0",
+    "ruff>=0.4.0"
+]
+
+[project.urls]
+Homepage = "https://github.com/sirfilips/energy-inator"
+Repository = "https://github.com/sirfilips/energy-inator"
+Issues = "https://github.com/sirfilips/energy-inator/issues"
+Changelog = "https://github.com/sirfilips/energy-inator/blob/main/CHANGELOG.md"
 
 [project.scripts]
 energyinator = "energyinator.cli:main"
+energyinator-gui = "energyinator.gui_launcher:main"
 
 [tool.setuptools.packages.find]
-include = ["energyinator*"]
+include = ["energyinator*", "gui*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
 python_files = ["test_*.py"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W"]
+ignore = ["E501"]

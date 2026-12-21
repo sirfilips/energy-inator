@@ -18,26 +18,26 @@ from gui.services.export import create_zip_bundle, mol_file_to_smiles_list
 
 def test_parse_smiles_list_formats():
     raw = """
-    # Commento da ignorare
+    # Comment to ignore
     CCCC
-    CCO etanolo
+    CCO ethanol
     C/C=C/C, trans-2-butene
     C/C=C\\C; cis-2-butene
     c1ccccc1 | benzene
-    acqua: O
-    non_valido_smiles
+    water: O
+    invalid_smiles
     """
     valid, invalid = parse_smiles_list(raw)
     assert valid == [
         ("CCCC", ""),
-        ("CCO", "etanolo"),
+        ("CCO", "ethanol"),
         ("C/C=C/C", "trans-2-butene"),
         ("C/C=C\\C", "cis-2-butene"),
         ("c1ccccc1", "benzene"),
-        ("O", "acqua"),
+        ("O", "water"),
     ]
     assert len(invalid) == 1
-    assert invalid[0][1] == "non_valido_smiles"
+    assert invalid[0][1] == "invalid_smiles"
 
 
 def test_embed_and_single_ff_energy():
@@ -61,7 +61,7 @@ def test_direct_pipeline_single_conformer():
             smiles="O",
             calculation_mode="direct",
             target_smiles_list=["O"],
-            target_labels=["acqua_singola"],
+            target_labels=["single_water"],
             pre_optimize_ff=True,
             force_field="uff",
             psi4_method="b3lyp",
@@ -77,7 +77,7 @@ def test_direct_pipeline_single_conformer():
         assert res.total_generated == 1
         assert res.calculated_dft == 1
         assert len(res.conformers) == 1
-        assert res.conformers[0].label == "acqua_singola"
+        assert res.conformers[0].label == "single_water"
         assert res.conformers[0].smiles == "O"
         assert res.conformers[0].delta_dft_kcalmol == 0.0
         assert res.conformers[0].boltzmann_pop == 100.0
@@ -87,7 +87,7 @@ def test_direct_pipeline_single_conformer():
 
         reloaded = CalculationResult.from_json(res.json_path)
         assert reloaded.calculation_mode == "direct"
-        assert reloaded.conformers[0].display_name == "acqua_singola"
+        assert reloaded.conformers[0].display_name == "single_water"
 
 
 def test_direct_pipeline_isomeric_list_no_dedup():
@@ -128,7 +128,7 @@ def test_direct_pipeline_non_isomeric_list():
             smiles="O",
             calculation_mode="direct",
             target_smiles_list=["O", "C"],
-            target_labels=["acqua", "metano"],
+            target_labels=["water", "methane"],
             pre_optimize_ff=False,
             force_field="uff",
             psi4_method="hf",
@@ -151,9 +151,9 @@ def test_direct_pipeline_non_isomeric_list():
 
 
 def test_mol_file_to_smiles_list_smi():
-    data = b"O acqua\nC metano\n"
+    data = b"O water\nC methane\n"
     entries = mol_file_to_smiles_list(data, "molecules.smi")
-    assert entries == [("O", "acqua"), ("C", "metano")]
+    assert entries == [("O", "water"), ("C", "methane")]
 
 
 def test_cli_direct_list_file():

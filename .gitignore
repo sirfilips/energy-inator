@@ -29,8 +29,18 @@ venv/
 .idea/
 .vscode/
 
-# Testing & distribution
+# Testing, linting & distribution
 .pytest_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
 dist/
 build/
 *.egg-info/
+*.egg
+*.bak
+
+# OS metadata
+.DS_Store
+Thumbs.db

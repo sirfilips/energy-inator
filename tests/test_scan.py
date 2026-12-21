@@ -1,5 +1,4 @@
 import numpy as np
-import pytest
 from rdkit import Chem
 from energyinator.geometry import (
     align_xyz_on_subset,
@@ -27,7 +26,7 @@ def test_dihedral_scan_mmff94():
         engine="mmff94",
         relaxed=True
     )
-    
+
     assert len(res["angles"]) == 13  # 0 to 360 in 30 deg steps
     assert res["min_angle"] == 180  # anti is the global minimum
     assert res["max_barrier_kcalmol"] > 3.0
@@ -214,10 +213,10 @@ def test_build_interactive_ring_html():
         pseudo_x=res["pseudo_x"],
         pseudo_delta_kcalmol=res["pseudo_delta_kcalmol"],
         pseudo_xyz_list=res["pseudo_xyz_list"],
-        annotations=[{"x": 0.0, "y": 0.0, "text": "Sedia"}]
+        annotations=[{"x": 0.0, "y": 0.0, "text": "Chair"}]
     )
     assert "plotly_hover" in html
     assert "addModelsAsFrames" in html
     assert "setFrame" in html
     assert '"hasPseudo": true' in html
-    assert "Pseudorotazione" in html
+    assert "Pseudorotation" in html

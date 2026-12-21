@@ -19,7 +19,7 @@ def test_pipeline_smoke():
             output_dir=tmpdir
         )
         res = run_pipeline(config)
-        
+
         assert res.smiles == "O"
         assert res.formal_charge == 0
         assert res.spin_multiplicity == 1
@@ -27,4 +27,3 @@ def test_pipeline_smoke():
         assert len(res.conformers) >= 1
         assert res.excel_path is not None
         assert res.json_path is not None and os.path.exists(res.json_path)
-

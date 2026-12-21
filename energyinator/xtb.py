@@ -13,10 +13,10 @@ import logging
 import tempfile
 import subprocess
 import re
-from typing import Dict, Any, List, Optional, Tuple
+from typing import Dict, Any, List, Optional
 
+from energyinator.constants import HARTREE_TO_KCALMOL
 from energyinator.models import ConformerResult
-from energyinator.geometry import parse_xyz, format_xyz
 
 logger = logging.getLogger("energyinator")
 
@@ -71,15 +71,15 @@ def get_xtb_version() -> str:
     """Returns xTB version string if available."""
     exe = find_xtb_executable()
     if not exe:
-        return "Non installato"
+        return "Not installed"
     try:
         res = subprocess.run([exe, "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5)
         for line in res.stdout.splitlines():
             if "xtb version" in line.lower():
                 return line.strip().replace("*", "").strip()
-        return "xTB (Disponibile)"
+        return "xTB (Available)"
     except Exception as e:
-        return f"Errore rilevamento: {e}"
+        return f"Detection error: {e}"
 
 
 def run_xtb_calculation(
@@ -92,7 +92,7 @@ def run_xtb_calculation(
     threads: int = 2
 ) -> Dict[str, Any]:
     """Executes a GFN-xTB calculation on an XYZ coordinate block.
-    
+
     Args:
         xyz_str: Cartesian coordinates in XYZ format.
         method: xTB method ("gfn2", "gfn1", "gfn0", "gfnff").
@@ -101,13 +101,13 @@ def run_xtb_calculation(
         multiplicity: Spin multiplicity (2S+1).
         solvent: Optional implicit solvent name.
         threads: OpenMP CPU threads for parallel execution.
-        
+
     Returns:
         Dictionary with energy, gap, dipole, and optimized XYZ.
     """
     exe = find_xtb_executable()
     if not exe:
-        raise FileNotFoundError("Eseguibile xtb non trovato nell'ambiente di calcolo.")
+        raise FileNotFoundError("xtb executable not found in the runtime environment.")
 
     # Calculate number of unpaired electrons (UHF parameter: 2S = mult - 1)
     uhf = max(0, multiplicity - 1)
@@ -135,7 +135,7 @@ def run_xtb_calculation(
     if uhf != 0:
         cmd.extend(["--uhf", str(uhf)])
 
-    if solvent and solvent.lower() != "gas" and solvent.lower() != "vuoto":
+    if solvent and solvent.lower() not in ("gas", "vacuum", "none"):
         solv_key = solvent.lower().strip()
         xtb_solv = XTB_SOLVENT_MAP.get(solv_key, solv_key)
         cmd.extend(["--alpb", xtb_solv])
@@ -156,6 +156,7 @@ def run_xtb_calculation(
             res = subprocess.run(
                 cmd,
                 cwd=td,
+                env=env,
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -163,7 +164,7 @@ def run_xtb_calculation(
                 timeout=180
             )
         except subprocess.TimeoutExpired:
-            raise TimeoutError("Calcolo semiempirico GFN-xTB scaduto per timeout (180 s).")
+            raise TimeoutError("Semiempirical GFN-xTB calculation timed out (180 s).")
 
         stdout = res.stdout
 
@@ -183,9 +184,9 @@ def run_xtb_calculation(
                 energy_hartree = float(m_alt.group(1))
 
         if energy_hartree is None:
-            raise RuntimeError(f"xTB non ha restituito l'energia totale. Log:\n{stdout[-1000:]}")
+            raise RuntimeError(f"xTB did not return a total energy. Log:\n{stdout[-1000:]}")
 
-        energy_kcalmol = energy_hartree * 627.509
+        energy_kcalmol = energy_hartree * HARTREE_TO_KCALMOL
 
         # Parse HOMO-LUMO Gap (eV)
         gap_ev: Optional[float] = None
@@ -243,7 +244,7 @@ def refine_conformers_with_xtb(
     if not conformers:
         return []
 
-    logger.info("Avvio raffinamento semiempirico GFN-xTB su %d conformeri...", len(conformers))
+    logger.info("Starting semiempirical GFN-xTB refinement on %d conformers...", len(conformers))
     refined: List[ConformerResult] = []
 
     for c in conformers:
@@ -274,19 +275,20 @@ def refine_conformers_with_xtb(
             refined.append(c)
 
         except Exception as e:
-            logger.warning("Conformero %d fallito in GFN-xTB: %s", c.conf_id, e)
+            logger.warning("Conformer %d failed in GFN-xTB: %s", c.conf_id, e)
             continue
 
     if not refined:
-        logger.warning("Nessun conformero sopravvissuto a GFN-xTB; ripristino conformeri classici.")
+        logger.warning("No conformer survived GFN-xTB refinement; restoring classical conformers.")
         return conformers
 
     # Sort by xTB energy ascending
     refined.sort(key=lambda x: x.xtb_energy_hartree if x.xtb_energy_hartree is not None else 999999.0)
-    min_energy = refined[0].xtb_energy_kcalmol or 0.0
+    min_energy = refined[0].xtb_energy_kcalmol if refined[0].xtb_energy_kcalmol is not None else 0.0
 
     for c in refined:
-        c.delta_xtb_kcalmol = round((c.xtb_energy_kcalmol or min_energy) - min_energy, 2)
+        c_kcal = c.xtb_energy_kcalmol if c.xtb_energy_kcalmol is not None else min_energy
+        c.delta_xtb_kcalmol = round(c_kcal - min_energy, 4)
 
     # Filter by energy window if requested
     if energy_window_kcalmol is not None and energy_window_kcalmol > 0:
@@ -298,6 +300,5 @@ def refine_conformers_with_xtb(
     if top_n is not None and top_n > 0:
         refined = refined[:top_n]
 
-    logger.info("Raffinamento GFN-xTB completato. Conformeri selezionati per DFT: %d", len(refined))
+    logger.info("GFN-xTB refinement completed. Conformers selected for DFT: %d", len(refined))
     return refined
-

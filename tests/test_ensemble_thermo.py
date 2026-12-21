@@ -45,3 +45,19 @@ def test_calculate_ensemble_observables():
     expected_g = -(298.15 * expected_s) / 1000.0
     assert math.isclose(obs["conformational_free_energy_kcalmol"], expected_g, abs_tol=0.05)
 
+
+def test_calculate_ensemble_observables_statistical_weight():
+    # A single representative carrying statistical_weight=2 has S_conf = R * ln(2)
+    c = ConformerResult(
+        conf_id=0,
+        ff_energy=1.0,
+        boltzmann_pop=100.0,
+        statistical_weight=2,
+        dipole_debye=1.5,
+        homo_ev=-6.0,
+        lumo_ev=-1.0,
+        gap_ev=5.0,
+    )
+    obs = calculate_ensemble_observables([c], temperature_k=298.15)
+    expected_s = 1.98720425864083 * math.log(2)
+    assert math.isclose(obs["conformational_entropy_cal_mol_k"], expected_s, abs_tol=0.02)

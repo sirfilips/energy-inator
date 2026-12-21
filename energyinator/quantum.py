@@ -7,24 +7,24 @@ import numpy as np
 import psi4
 from typing import Dict, Any, Optional
 
-logger = logging.getLogger("energyinator")
+from energyinator.constants import (
+    HARTREE_TO_KCALMOL,
+    HARTREE_TO_CALMOL,
+    HARTREE_TO_EV,
+    HARTREE_TO_KJMOL,
+    BOHR_TO_ANGSTROM,
+    AU_TO_DEBYE,
+)
 
-# NIST / CODATA high-precision physical constants
-HARTREE_TO_KCALMOL = 627.5094740631
-HARTREE_TO_EV = 27.211386245988
-HARTREE_TO_KJMOL = 2625.4996395
-BOHR_TO_ANGSTROM = 0.529177210903
+logger = logging.getLogger("energyinator")
 
 # Solvents supported by Psi4 PCM
 SOLVENT_MAP = {
     "water": "Water",
     "h2o": "Water",
-    "acqua": "Water",
     "chloroform": "Chloroform",
-    "cloroformio": "Chloroform",
     "dmso": "Dimethylsulfoxide",
     "methanol": "Methanol",
-    "metanolo": "Methanol",
     "toluene": "Toluene",
     "acetonitrile": "Acetonitrile",
     "dcm": "Dichloromethane",
@@ -45,15 +45,15 @@ def setup_psi4(
     psi4.set_memory(memory)
     psi4.set_num_threads(threads)
     psi4.set_options({"basis": basis})
-    
+
     # Configure dedicated scratch path to avoid polluting workspace root
     if scratch_dir:
         os.makedirs(scratch_dir, exist_ok=True)
         try:
             psi4.core.IOManager.shared_object().set_default_path(scratch_dir.replace("\\", "/"))
         except Exception as e:
-            logger.debug(f"Impossibile impostare scratch path Psi4: {e}")
-    
+            logger.debug(f"Unable to set Psi4 scratch path: {e}")
+
     if log_file:
         psi4.core.set_output_file(log_file, False)
     else:
@@ -127,10 +127,38 @@ Cavity {{
     try:
         psi4.set_options({"pcm": True, "pcm_scf_type": "total"})
         psi4.pcm_helper(pcm_spec)
-        logger.info(f"Modello di solvatazione implicita IEFPCM configurato con successo per: {solv_name}")
+        logger.info(f"Implicit solvation model IEFPCM configured successfully for: {solv_name}")
     except Exception as e:
-        logger.warning(f"Impossibile inizializzare PCM per solvente '{solvent}': {e}. Continuo in fase gas.")
+        logger.warning(f"Unable to initialize PCM for solvent '{solvent}': {e}. Continuing in gas phase.")
         psi4.set_options({"pcm": False})
+
+
+def _extract_frontier_orbitals_ev(wfn, multiplicity: int):
+    """Extracts HOMO, LUMO, and HOMO-LUMO gap (eV), handling closed- and open-shell wavefunctions."""
+    eps_a = wfn.epsilon_a()
+    nalpha = wfn.nalpha()
+    if eps_a is None or nalpha <= 0 or eps_a.dim() <= nalpha:
+        return None, None, None
+
+    homo_a = float(eps_a.get(nalpha - 1) * HARTREE_TO_EV)
+    lumo_a = float(eps_a.get(nalpha) * HARTREE_TO_EV)
+
+    homo_ev = homo_a
+    lumo_ev = lumo_a
+
+    if multiplicity > 1:
+        try:
+            eps_b = wfn.epsilon_b()
+            nbeta = wfn.nbeta()
+            if eps_b is not None and nbeta > 0 and eps_b.dim() > nbeta:
+                homo_b = float(eps_b.get(nbeta - 1) * HARTREE_TO_EV)
+                lumo_b = float(eps_b.get(nbeta) * HARTREE_TO_EV)
+                homo_ev = max(homo_a, homo_b)
+                lumo_ev = min(lumo_a, lumo_b)
+        except Exception as err:
+            logger.debug(f"Beta orbital energies unavailable; using alpha orbitals: {err}")
+
+    return homo_ev, lumo_ev, float(lumo_ev - homo_ev)
 
 
 def run_psi4_calculation(
@@ -143,50 +171,109 @@ def run_psi4_calculation(
     sp_only: bool = False,
     solvent: Optional[str] = None,
     calc_frequencies: bool = False,
-    smiles_label: str = ""
+    smiles_label: str = "",
+    temperature_k: float = 298.15,
+    allow_method_fallback: bool = True,
+    imag_freq_threshold_cm1: float = -10.0,
+    skip_opt: bool = False,
 ) -> Optional[Dict[str, Any]]:
-    """Executes a single Psi4 calculation (geometry optimization or single point).
-    
-    Explicitly accounts for formal charge, spin multiplicity, solvent model, and coordinate units.
+    """Executes a single Psi4 calculation (geometry optimization, single point, or frequencies).
+
+    When ``calc_frequencies=True`` and ``skip_opt=True`` (with ``sp_only=False``),
+    skips geometry optimization and runs ``psi4.frequency`` directly on the input
+    geometry (useful when the geometry was already optimized in a prior step; note
+    that orbital energies may be omitted by a standalone frequency wavefunction if
+    no reference SCF wavefunction is attached).
+
+    Explicitly accounts for formal charge, spin multiplicity (RHF/UHF reference),
+    solvent model, thermochemical temperature, imaginary frequency validation,
+    and coordinate units.
     """
     try:
         # Correctly parse standard XYZ block (Line 0: natoms, Line 1: comment/empty, Line 2+: atoms)
         raw_lines = xyz_block.splitlines()
         if len(raw_lines) >= 2 and raw_lines[0].strip().isdigit():
-            atom_lines = [l.strip() for l in raw_lines[2:] if l.strip()]
+            atom_lines = [line.strip() for line in raw_lines[2:] if line.strip()]
         else:
-            atom_lines = [l.strip() for l in raw_lines if l.strip()]
+            atom_lines = [line.strip() for line in raw_lines if line.strip()]
 
         coords_str = "\n".join(atom_lines)
         geom_input = f"{charge} {multiplicity}\n{coords_str}\nsymmetry c1\nunits angstrom"
 
         mol = psi4.geometry(geom_input)
-        
+
+        # Configure reference wavefunction explicitly (Psi4 maps uhf->UKS, rhf->RKS for DFT)
+        psi4.set_options({
+            "basis": basis,
+            "reference": "uhf" if multiplicity > 1 else "rhf",
+        })
+
         # Configure solvent if specified
         configure_solvent_pcm(solvent)
 
         # Execute calculation
-        effective_method = method.lower().strip()
+        requested_method = method.lower().strip()
+        effective_method = requested_method
+        method_fallback_occurred = False
         wfn = None
-        try:
-            if sp_only:
-                energy_hartree, wfn = psi4.energy(effective_method, molecule=mol, return_wfn=True)
-            else:
-                energy_hartree, wfn = psi4.optimize(effective_method, molecule=mol, return_wfn=True)
-        except Exception as err:
-            # Handle missing external dispersion programs (e.g. s-dftd3) gracefully
-            if "dftd3" in str(err).lower() or "resourceerror" in str(err).lower():
-                logger.warning(
-                    f"Metodo '{effective_method}' richiede programma dftd3 esterno non configurato. "
-                    "Fallback su functional con dispersione nativa 'wb97x-d'..."
-                )
-                effective_method = "wb97x-d"
+        freq_wfn = None
+        ran_freq_inline = False
+
+        if calc_frequencies and skip_opt and not sp_only:
+            if temperature_k <= 0:
+                raise ValueError(f"temperature_k must be positive, got {temperature_k}.")
+            logger.info(
+                f"Calculating vibrational frequencies and thermochemistry "
+                f"for conformer {conf_id} at T = {temperature_k:.2f} K (skipping re-optimization)..."
+            )
+            psi4.set_options({"t": float(temperature_k)})
+            try:
+                energy_hartree, freq_wfn = psi4.frequency(effective_method, molecule=mol, return_wfn=True)
+            except Exception as err:
+                if "dftd3" in str(err).lower() or "resourceerror" in str(err).lower():
+                    if not allow_method_fallback:
+                        raise RuntimeError(
+                            f"Method '{requested_method}' requires external 'dftd3' program which is unavailable, "
+                            "and method fallback is disabled (strict mode)."
+                        ) from err
+                    logger.warning(
+                        f"Method '{requested_method}' requires external dftd3 program which is not configured. "
+                        "Falling back to built-in dispersion-corrected functional 'wb97x-d'..."
+                    )
+                    effective_method = "wb97x-d"
+                    method_fallback_occurred = True
+                    energy_hartree, freq_wfn = psi4.frequency(effective_method, molecule=mol, return_wfn=True)
+                else:
+                    raise err
+            ref_wfn = freq_wfn.reference_wavefunction() if hasattr(freq_wfn, "reference_wavefunction") else None
+            wfn = ref_wfn if ref_wfn is not None else freq_wfn
+            ran_freq_inline = True
+        else:
+            try:
                 if sp_only:
                     energy_hartree, wfn = psi4.energy(effective_method, molecule=mol, return_wfn=True)
                 else:
                     energy_hartree, wfn = psi4.optimize(effective_method, molecule=mol, return_wfn=True)
-            else:
-                raise err
+            except Exception as err:
+                # Handle missing external dispersion programs (e.g. s-dftd3)
+                if "dftd3" in str(err).lower() or "resourceerror" in str(err).lower():
+                    if not allow_method_fallback:
+                        raise RuntimeError(
+                            f"Method '{requested_method}' requires external 'dftd3' program which is unavailable, "
+                            "and method fallback is disabled (strict mode)."
+                        ) from err
+                    logger.warning(
+                        f"Method '{requested_method}' requires external dftd3 program which is not configured. "
+                        "Falling back to built-in dispersion-corrected functional 'wb97x-d'..."
+                    )
+                    effective_method = "wb97x-d"
+                    method_fallback_occurred = True
+                    if sp_only:
+                        energy_hartree, wfn = psi4.energy(effective_method, molecule=mol, return_wfn=True)
+                    else:
+                        energy_hartree, wfn = psi4.optimize(effective_method, molecule=mol, return_wfn=True)
+                else:
+                    raise err
 
         active_mol = psi4.core.get_active_molecule()
         if active_mol is None:
@@ -214,11 +301,45 @@ def run_psi4_calculation(
         zpve_hartree = None
         enthalpy_hartree = None
         entropy_cal_mol_k = None
+        n_imaginary_freqs = None
+        lowest_freq_cm1 = None
+        is_true_minimum = None
 
         if calc_frequencies and not sp_only:
             try:
-                logger.info(f"Calcolo frequenze vibrazionali e termochimica per conformero {conf_id}...")
-                psi4.frequency(effective_method, molecule=active_mol)
+                if not ran_freq_inline:
+                    if temperature_k <= 0:
+                        raise ValueError(f"temperature_k must be positive, got {temperature_k}.")
+                    logger.info(
+                        f"Calculating vibrational frequencies and thermochemistry "
+                        f"for conformer {conf_id} at T = {temperature_k:.2f} K..."
+                    )
+                    psi4.set_options({"t": float(temperature_k)})
+                    _, freq_wfn = psi4.frequency(effective_method, molecule=active_mol, return_wfn=True)
+
+                # Inspect harmonic vibrational frequencies for imaginary modes
+                try:
+                    freqs_obj = freq_wfn.frequencies() if freq_wfn is not None else None
+                    if freqs_obj is not None:
+                        freqs_arr = np.asarray(freqs_obj.to_array(), dtype=np.float64)
+                        if freqs_arr.size > 0:
+                            lowest_freq_cm1 = float(np.min(freqs_arr))
+                            n_imaginary_freqs = int(np.sum(freqs_arr < imag_freq_threshold_cm1))
+                            is_true_minimum = (n_imaginary_freqs == 0)
+                            if n_imaginary_freqs > 0:
+                                logger.warning(
+                                    f"Conformer {conf_id} is NOT a true local minimum: "
+                                    f"{n_imaginary_freqs} imaginary frequency(ies) detected "
+                                    f"(lowest = {lowest_freq_cm1:.1f} cm^-1)."
+                                )
+                            else:
+                                logger.info(
+                                    f"Conformer {conf_id} verified as true local minimum "
+                                    f"(0 imaginary freqs, lowest = {lowest_freq_cm1:.1f} cm^-1)."
+                                )
+                except Exception as fcheck_err:
+                    logger.debug(f"Could not inspect harmonic frequencies for conf {conf_id}: {fcheck_err}")
+
                 if psi4.core.has_variable("GIBBS FREE ENERGY"):
                     gibbs_hartree = float(psi4.core.variable("GIBBS FREE ENERGY"))
                 if psi4.core.has_variable("ZPVE"):
@@ -226,9 +347,11 @@ def run_psi4_calculation(
                 if psi4.core.has_variable("ENTHALPY"):
                     enthalpy_hartree = float(psi4.core.variable("ENTHALPY"))
                 if enthalpy_hartree is not None and gibbs_hartree is not None:
-                    entropy_cal_mol_k = float((enthalpy_hartree - gibbs_hartree) / 298.15 * 627509.474)
+                    entropy_cal_mol_k = float(
+                        (enthalpy_hartree - gibbs_hartree) / float(temperature_k) * HARTREE_TO_CALMOL
+                    )
             except Exception as freq_err:
-                logger.warning(f"Calcolo frequenze non riuscito per conformero {conf_id}: {freq_err}")
+                logger.warning(f"Frequency calculation failed for conformer {conf_id}: {freq_err}")
 
         # Extract electronic properties (Dipole, HOMO, LUMO, Gap)
         dipole_debye = None
@@ -238,17 +361,12 @@ def run_psi4_calculation(
         try:
             if psi4.core.has_variable("CURRENT DIPOLE"):
                 dip_vec = psi4.core.variable("CURRENT DIPOLE")
-                dipole_debye = float(np.linalg.norm(dip_vec) * 2.54174623)
-            
+                dipole_debye = float(np.linalg.norm(dip_vec) * AU_TO_DEBYE)
+
             if wfn is not None:
-                eps_a = wfn.epsilon_a()
-                nalpha = wfn.nalpha()
-                if eps_a is not None and eps_a.dim() > nalpha and nalpha > 0:
-                    homo_ev = float(eps_a.get(nalpha - 1) * HARTREE_TO_EV)
-                    lumo_ev = float(eps_a.get(nalpha) * HARTREE_TO_EV)
-                    gap_ev = float(lumo_ev - homo_ev)
+                homo_ev, lumo_ev, gap_ev = _extract_frontier_orbitals_ev(wfn, multiplicity)
         except Exception as prop_err:
-            logger.debug(f"Proprietà elettroniche non calcolabili per conf {conf_id}: {prop_err}")
+            logger.debug(f"Electronic properties could not be computed for conf {conf_id}: {prop_err}")
 
         psi4.core.clean()
 
@@ -262,8 +380,13 @@ def run_psi4_calculation(
             "zpve_hartree": zpve_hartree,
             "enthalpy_hartree": enthalpy_hartree,
             "entropy_cal_mol_k": entropy_cal_mol_k,
+            "n_imaginary_freqs": n_imaginary_freqs,
+            "lowest_freq_cm1": lowest_freq_cm1,
+            "is_true_minimum": is_true_minimum,
             "xyz_optimized": xyz_optimized,
+            "requested_method": requested_method,
             "method_used": effective_method,
+            "method_fallback_occurred": method_fallback_occurred,
             "dipole_debye": dipole_debye,
             "homo_ev": homo_ev,
             "lumo_ev": lumo_ev,
@@ -271,7 +394,7 @@ def run_psi4_calculation(
         }
 
     except Exception as e:
-        logger.warning(f"Errore durante calcolo Psi4 per conformero {conf_id}: {repr(e)}")
+        logger.warning(f"Error during Psi4 calculation for conformer {conf_id}: {repr(e)}")
         psi4.core.clean()
         return None
 
@@ -284,7 +407,8 @@ def generate_orbital_cube(
     charge: int = 0,
     multiplicity: int = 1,
     solvent: Optional[str] = None,
-    grid_spacing: float = 0.35
+    grid_spacing: float = 0.35,
+    allow_method_fallback: bool = True,
 ) -> Optional[Dict[str, Any]]:
     """Generates 3D volumetric grid (Gaussian Cube) for a molecular orbital (HOMO, LUMO, etc.)."""
     try:
@@ -296,30 +420,39 @@ def generate_orbital_cube(
 
         raw_lines = xyz_str.strip().splitlines()
         if len(raw_lines) >= 2 and raw_lines[0].strip().isdigit():
-            atom_lines = [l.strip() for l in raw_lines[2:] if l.strip()]
+            atom_lines = [line.strip() for line in raw_lines[2:] if line.strip()]
         else:
-            atom_lines = [l.strip() for l in raw_lines if l.strip()]
+            atom_lines = [line.strip() for line in raw_lines if line.strip()]
 
         coords_str = "\n".join(atom_lines)
         geom_input = f"{charge} {multiplicity}\n{coords_str}\nsymmetry c1\nunits angstrom"
 
         mol = psi4.geometry(geom_input)
-        psi4.set_options({"basis": basis})
+        psi4.set_options({
+            "basis": basis,
+            "reference": "uhf" if multiplicity > 1 else "rhf",
+        })
         configure_solvent_pcm(solvent)
 
-        effective_method = method.lower().strip()
+        requested_method = method.lower().strip()
+        effective_method = requested_method
         try:
             _, wfn = psi4.energy(effective_method, molecule=mol, return_wfn=True)
         except Exception as err:
             if "dftd3" in str(err).lower() or "resourceerror" in str(err).lower():
-                logger.warning("Fallback su functional con dispersione nativa 'wb97x-d'...")
+                if not allow_method_fallback:
+                    raise RuntimeError(
+                        f"Method '{requested_method}' requires external 'dftd3' program which is unavailable, "
+                        "and method fallback is disabled (strict mode)."
+                    ) from err
+                logger.warning("Falling back to built-in dispersion-corrected functional 'wb97x-d'...")
                 effective_method = "wb97x-d"
                 _, wfn = psi4.energy(effective_method, molecule=mol, return_wfn=True)
             else:
                 raise err
 
         if wfn is None:
-            raise RuntimeError("Psi4 non ha prodotto alcuna wavefunction valida per l'orbitale.")
+            raise RuntimeError("Psi4 did not produce a valid wavefunction for orbital generation.")
 
         nalpha = wfn.nalpha()
         nmo = wfn.nmo()
@@ -344,7 +477,7 @@ def generate_orbital_cube(
                 orb_idx = nalpha
 
         if orb_idx < 1 or orb_idx > nmo:
-            raise ValueError(f"Indice orbitale {orb_idx} fuori intervallo (totale orbitali disponibili: {nmo}).")
+            raise ValueError(f"Orbital index {orb_idx} out of range (total available orbitals: {nmo}).")
 
         eps_a = wfn.epsilon_a()
         orbital_energy_ev = None
@@ -363,7 +496,7 @@ def generate_orbital_cube(
 
             cube_files = glob.glob(os.path.join(td, "*.cube"))
             if not cube_files:
-                raise FileNotFoundError(f"Nessun file .cube prodotto in {td}")
+                raise FileNotFoundError(f"No .cube file produced in {td}")
 
             with open(cube_files[0], "r", encoding="utf-8") as f:
                 cube_data = f.read()
@@ -382,6 +515,6 @@ def generate_orbital_cube(
         }
 
     except Exception as e:
-        logger.warning(f"Errore durante generazione orbitale 3D: {repr(e)}")
+        logger.warning(f"Error during 3D orbital cube generation: {repr(e)}")
         psi4.core.clean()
         return None

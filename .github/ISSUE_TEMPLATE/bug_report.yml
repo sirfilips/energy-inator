@@ -1,0 +1,50 @@
+name: Bug Report
+description: Report a bug, calculation error, or unexpected behavior in Energyinator.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting an issue. Please provide enough detail to reproduce it reliably.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: Clear and concise summary of what went wrong.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to Reproduce
+      description: Include the SMILES string, CLI command, or GUI configuration used.
+      placeholder: |
+        1. Run `python -m energyinator.cli "CCCC" -n 10 --use-xtb`
+        2. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Software versions and platform information.
+      placeholder: |
+        - OS: (e.g., Windows 11, Ubuntu 22.04)
+        - Python:
+        - Energyinator version / commit:
+        - RDKit:
+        - Psi4:
+        - xTB:
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error Traceback / Log Excerpt
+      description: Paste relevant lines from the terminal, `run.log`, or `psi4_output.dat`.
+      render: text

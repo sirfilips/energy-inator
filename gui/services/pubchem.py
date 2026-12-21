@@ -124,4 +124,3 @@ def fetch_pubchem_smiles(query: str) -> Optional[str]:
             continue
 
     return None
-

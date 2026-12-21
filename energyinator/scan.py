@@ -10,7 +10,6 @@ from energyinator.geometry import (
     parse_xyz,
     calc_dihedral,
     mol_from_smiles_and_xyz,
-    find_rotatable_dihedrals
 )
 from energyinator.quantum import run_psi4_calculation
 
@@ -29,7 +28,7 @@ def run_dihedral_scan(
     solvent: Optional[str] = None
 ) -> Dict[str, Any]:
     """Performs a 1D torsional potential energy surface (PES) scan over 0° to 360°.
-    
+
     Supports both relaxed (constrained optimization) and rigid torsional scans.
     Highly optimized: pre-computes force-field parameters outside the loop.
     """
@@ -41,7 +40,7 @@ def run_dihedral_scan(
     xyz_list = []
 
     eng = engine.lower()
-    
+
     # Pre-calculate MMFF molecule properties once if applicable
     mmff_props = None
     if eng == "mmff94":
@@ -105,7 +104,7 @@ def run_dihedral_scan(
     raw_energies = np.array(raw_energies)
     valid_mask = ~np.isnan(raw_energies)
     if not np.any(valid_mask):
-        raise RuntimeError("Impossibile calcolare le energie lungo la scansione del diedro.")
+        raise RuntimeError("Unable to compute energies along the dihedral scan.")
 
     valid_indices = np.where(valid_mask)[0]
     min_sub_idx = int(np.argmin(raw_energies[valid_mask]))
@@ -140,7 +139,7 @@ def run_2d_dihedral_scan(
     relaxed: bool = True
 ) -> Dict[str, Any]:
     """Performs a 2D torsional potential energy surface scan across two coupled dihedral angles.
-    
+
     Highly optimized for performance: pre-computes force field parameters once outside the double loop.
     """
     a1, a2, a3, a4 = dihedral_1
@@ -306,7 +305,7 @@ def run_ring_inversion_6(
     plus optional equatorial Twist <-> Boat pseudorotation path using Cremer-Pople-inspired endocyclic constraints.
     """
     if len(ring_atoms) != 6:
-        raise ValueError("run_ring_inversion_6 richiede esattamente 6 indici atomici dell'anello.")
+        raise ValueError("run_ring_inversion_6 requires exactly 6 ring atom indices.")
 
     ring = [int(a) for a in ring_atoms]
     base_mol = mol_from_smiles_and_xyz(smiles, xyz_str)
@@ -406,7 +405,7 @@ def run_ring_inversion_6(
 
     all_valid = [e for e in (main_raw_e + pseudo_raw_e) if not math.isnan(e)]
     if not all_valid:
-        raise RuntimeError("Impossibile calcolare le energie lungo la scansione dell'anello.")
+        raise RuntimeError("Unable to compute energies along the ring inversion scan.")
 
     min_global = min(all_valid)
     delta_kcalmol = [round(float(e - min_global), 4) if not math.isnan(e) else None for e in main_raw_e]
@@ -478,7 +477,7 @@ def run_generic_ring_scan(
     """Performs a sequential constrained endocyclic dihedral scan on a ring of arbitrary size (N >= 4)."""
     n_ring = len(ring_atoms)
     if n_ring < 4:
-        raise ValueError("L'anello deve avere almeno 4 atomi.")
+        raise ValueError("The ring must contain at least 4 atoms.")
 
     ring = [int(a) for a in ring_atoms]
     t_idx = int(torsion_index) % n_ring
@@ -532,7 +531,7 @@ def run_generic_ring_scan(
 
     valid_e = [e for e in raw_e if not math.isnan(e)]
     if not valid_e:
-        raise RuntimeError("Impossibile calcolare le energie nella scansione endociclica.")
+        raise RuntimeError("Unable to compute energies along the endocyclic ring scan.")
 
     min_e = min(valid_e)
     delta_kcalmol = [round(float(e - min_e), 4) if not math.isnan(e) else None for e in raw_e]

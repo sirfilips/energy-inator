@@ -21,7 +21,7 @@ from gui.tabs.tab_logs import render_tab_logs
 
 
 # ==============================================================================
-# 1. Configurazione Pagina e Stile Scientifico Professionale
+# 1. Page Configuration & Professional Scientific Theme
 # ==============================================================================
 st.set_page_config(
     page_title="Energyinator - Molecular Studio",
@@ -34,7 +34,7 @@ apply_theme()
 
 
 # ==============================================================================
-# 2. Stato Applicazione & Sidebar
+# 2. Application State & Sidebar
 # ==============================================================================
 if "calc_result" not in st.session_state:
     st.session_state.calc_result = None
@@ -46,12 +46,12 @@ if cfg["stop_calc"]:
 
 
 # ==============================================================================
-# 3. Header Principale, Topologia 2D ed Editor Molecolare (Ketcher)
+# 3. Main Header, 2D Topology & Molecular Editor (Ketcher)
 # ==============================================================================
 res = st.session_state.calc_result
 
-# Se è presente un risultato attivo, mostra i parametri e la struttura del risultato
-# a meno che l'utente non abbia modificato esplicitamente lo SMILES o la modalità nella sidebar
+# If an active result exists, show its parameters and structure unless the user
+# explicitly changed the SMILES or calculation mode in the sidebar
 if (
     res is not None
     and getattr(res, "calculation_mode", "search") == cfg["calc_mode"]
@@ -60,7 +60,7 @@ if (
     header_smiles = res.smiles
     header_method = res.method
     header_basis = res.basis
-    header_solvent = res.solvent if res.solvent else "Gas / Vuoto"
+    header_solvent = res.solvent if res.solvent else "Gas / Vacuum"
     header_ff = res.force_field
     header_mode = getattr(res, "calculation_mode", "search")
     header_direct_count = len(res.conformers)
@@ -69,7 +69,7 @@ else:
     header_smiles = cfg["smiles"]
     header_method = cfg["method"]
     header_basis = cfg["basis"]
-    header_solvent = cfg["solv_choice"] if cfg["solvent_val"] else "Gas / Vuoto"
+    header_solvent = cfg["solv_choice"] if cfg["solvent_val"] else "Gas / Vacuum"
     header_ff = cfg["ff_choice"]
     header_mode = cfg["calc_mode"]
     header_direct_src = cfg["direct_input_source"]
@@ -94,14 +94,14 @@ render_ketcher_editor(
 
 
 # ==============================================================================
-# 4. Gestione Esecuzione Calcolo (Process Isolation)
+# 4. Calculation Execution Management (Process Isolation)
 # ==============================================================================
-if cfg["avvia"]:
+if cfg["run"]:
     run_calculation_job(cfg)
 
 
 # ==============================================================================
-# 5. Visualizzazione Risultati (Hero Summary Dashboard & 5 Schede Modulari)
+# 5. Results Display (Hero Summary Dashboard & 5 Modular Tabs)
 # ==============================================================================
 res = st.session_state.calc_result
 
@@ -109,11 +109,11 @@ if res is not None:
     render_hero_summary(res)
 
     tab3d, tab_pes, tab_stats, tab_table, tab_log = st.tabs([
-        ":material/view_in_ar: Struttura 3D e Geometria",
-        ":material/timeline: Scansione Torsionale (PES)",
-        ":material/analytics: Analisi Energetica e Popolazioni",
-        ":material/table_chart: Tabella Dati ed Esportazione",
-        ":material/terminal: Log di Calcolo"
+        ":material/view_in_ar: 3D Structure & Geometry",
+        ":material/timeline: Torsional Scan (PES)",
+        ":material/analytics: Energetics & Populations",
+        ":material/table_chart: Data Table & Export",
+        ":material/terminal: Calculation Logs"
     ])
 
     with tab3d:

@@ -56,7 +56,7 @@ def test_generate_multi_xyz_trajectory():
     c1 = ConformerResult(conf_id=0, ff_energy=1.0, dft_energy_hartree=-76.4, delta_dft_kcalmol=0.0, boltzmann_pop=60.0, xyz_optimized=SAMPLE_XYZ)
     c2 = ConformerResult(conf_id=1, ff_energy=1.5, dft_energy_hartree=-76.399, delta_dft_kcalmol=0.63, boltzmann_pop=40.0, xyz_optimized=SAMPLE_XYZ)
     traj = generate_multi_xyz_trajectory([c1, c2], smiles="O")
-    
+
     assert traj.count("3\n") == 2
     assert "Frame 0 | Conf 0" in traj
     assert "Frame 1 | Conf 1" in traj
@@ -67,7 +67,10 @@ def test_generate_run_recipe():
         smiles="O",
         formal_charge=0,
         spin_multiplicity=1,
-        method="b3lyp",
+        method="wb97x-d",
+        requested_method="b3lyp-d3bj",
+        method_fallback_occurred=True,
+        random_seed=123,
         basis="6-31G(d)",
         force_field="mmff94",
         min_energy_hartree=-76.4,
@@ -77,8 +80,11 @@ def test_generate_run_recipe():
     )
     recipe = generate_run_recipe(res)
     assert recipe["target_molecule"]["smiles"] == "O"
-    assert recipe["computational_parameters"]["method"] == "b3lyp"
+    assert recipe["computational_parameters"]["method"] == "wb97x-d"
+    assert recipe["computational_parameters"]["requested_method"] == "b3lyp-d3bj"
+    assert recipe["computational_parameters"]["method_fallback_occurred"] is True
+    assert recipe["computational_parameters"]["random_seed"] == 123
     assert recipe["ensemble_results_summary"]["ensemble_dipole_debye"] == 1.85
     assert recipe["ensemble_results_summary"]["conformational_entropy_cal_mol_k"] == 1.38
+    assert "energyinator_version" in recipe["platform"]
     assert "rdkit_version" in recipe["platform"]
-

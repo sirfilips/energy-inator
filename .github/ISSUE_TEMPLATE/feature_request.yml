@@ -1,0 +1,26 @@
+name: Feature Request
+description: Suggest a new scientific method, analysis tool, export format, or GUI improvement.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Motivation / Scientific Use Case
+      description: What problem or research workflow would this feature support?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe the desired behavior, CLI/GUI interface, or algorithm.
+    validations:
+      required: true
+
+  - type: textarea
+    id: references
+    attributes:
+      label: Literature References (Optional)
+      description: Cite relevant papers, benchmarks, or specifications if applicable.

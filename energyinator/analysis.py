@@ -1,14 +1,15 @@
 import math
 import logging
 from typing import List, Dict, Optional
+from energyinator.constants import (
+    R_GAS_KCAL,
+    R_GAS_CAL,
+    HARTREE_TO_KCALMOL,
+    KCAL_TO_KJ,
+)
 from energyinator.models import ConformerResult
 
 logger = logging.getLogger("energyinator")
-
-# Universal gas constant in kcal / (mol * K)
-R_GAS_KCAL = 1.98720425864083e-3
-R_GAS_CAL = 1.98720425864083
-HARTREE_TO_KCALMOL = 627.5094740631
 
 
 def calculate_thermodynamics(
@@ -17,31 +18,48 @@ def calculate_thermodynamics(
     energy_tol_kcalmol: float = 0.05
 ) -> List[ConformerResult]:
     """Calculates relative energies (Delta E in kcal/mol and kJ/mol),
-    statistical degeneracy handling, and Boltzmann populations at specified temperature.
-    Supports Gibbs free energies (Delta G) when vibrational frequency data is available.
-    
-    Boltzmann populations correctly incorporate conformer degeneracies (g_i):
+    energy-level degeneracy clustering, and Boltzmann populations at specified temperature.
+    Supports Gibbs free energies (Delta G) when vibrational frequency data is available
+    for all conformers.
+
+    Boltzmann weights use only explicit physical thermodynamic degeneracy
+    (`statistical_weight`, default 1 per unique microstate):
         P_i = (g_i * exp(-Delta E_i / RT)) / Q
         Q = sum_j (g_j * exp(-Delta E_j / RT))
+
+    Cluster-level reporting counts (`degeneracy`) and post-DFT sampling duplicate counts
+    (`collapsed_count`) are intentionally excluded from `P_i` to guarantee idempotency and
+    prevent double-counting isoenergetic conformers or biasing by stochastic sampling hits.
     """
+    if temperature_k <= 0:
+        raise ValueError(f"temperature_k must be positive, got {temperature_k}.")
+
     valid_confs = [c for c in conformers if c.dft_energy_hartree is not None]
     if not valid_confs:
         return conformers
 
-    # Sort ascending by quantum energy (global minimum first)
+    # Sort ascending by electronic energy first to establish Delta E reference
     valid_confs.sort(key=lambda c: c.dft_energy_hartree)
-    min_energy_kcal = valid_confs[0].dft_energy_kcalmol
+    min_energy_kcal = (
+        valid_confs[0].dft_energy_kcalmol
+        if valid_confs[0].dft_energy_kcalmol is not None
+        else valid_confs[0].dft_energy_hartree * HARTREE_TO_KCALMOL
+    )
 
     # 1. Compute Delta E (electronic)
     for conf in valid_confs:
-        delta_kcal = conf.dft_energy_kcalmol - min_energy_kcal
-        # Clamp tiny numerical precision artifacts to 0.0
+        e_kcal = (
+            conf.dft_energy_kcalmol
+            if conf.dft_energy_kcalmol is not None
+            else conf.dft_energy_hartree * HARTREE_TO_KCALMOL
+        )
+        delta_kcal = e_kcal - min_energy_kcal
         if abs(delta_kcal) < 1e-6:
             delta_kcal = 0.0
         conf.delta_dft_kcalmol = delta_kcal
-        conf.delta_dft_kjmol = delta_kcal * 4.184
+        conf.delta_dft_kjmol = delta_kcal * KCAL_TO_KJ
 
-    # 1b. Compute Delta Gibbs (free energy) if available
+    # 1b. Compute Delta Gibbs (free energy) when available
     valid_gibbs = [c.gibbs_hartree for c in valid_confs if c.gibbs_hartree is not None]
     if valid_gibbs:
         min_gibbs = min(valid_gibbs)
@@ -50,17 +68,24 @@ def calculate_thermodynamics(
                 d_g = (conf.gibbs_hartree - min_gibbs) * HARTREE_TO_KCALMOL
                 conf.delta_gibbs_kcalmol = 0.0 if abs(d_g) < 1e-6 else d_g
 
-    # 2. Boltzmann population calculation with statistical degeneracy (g_i)
+    # Sort by Gibbs free energy when available for every conformer
     use_gibbs = len(valid_gibbs) == len(valid_confs)
+    if use_gibbs:
+        valid_confs.sort(key=lambda c: c.gibbs_hartree)
+
+    # 2. Boltzmann population calculation using explicit statistical_weight (g_i) only
     rt = R_GAS_KCAL * temperature_k
     boltzmann_factors = []
 
     for conf in valid_confs:
-        energy_term = conf.delta_gibbs_kcalmol if (use_gibbs and conf.delta_gibbs_kcalmol is not None) else conf.delta_dft_kcalmol
+        energy_term = (
+            conf.delta_gibbs_kcalmol
+            if (use_gibbs and conf.delta_gibbs_kcalmol is not None)
+            else conf.delta_dft_kcalmol
+        )
         exponent = -energy_term / rt
         boltz_exp = math.exp(exponent) if exponent > -700 else 0.0
-        # Incorporate intrinsic degeneracy (collapsed microstates / symmetry)
-        g_i = max(1, getattr(conf, "degeneracy", 1))
+        g_i = max(1, int(getattr(conf, "statistical_weight", 1)))
         boltzmann_factors.append(g_i * boltz_exp)
 
     q_partition = sum(boltzmann_factors)
@@ -71,12 +96,22 @@ def calculate_thermodynamics(
         for conf in valid_confs:
             conf.boltzmann_pop = 0.0
 
-    # 3. Group into degenerate states if within energy_tol_kcalmol (reporting/clustering)
+    # 3. Group into degenerate energy-level clusters within energy_tol_kcalmol (reporting only)
     clusters = []
     for conf in valid_confs:
+        ref_val = (
+            conf.delta_gibbs_kcalmol
+            if (use_gibbs and conf.delta_gibbs_kcalmol is not None)
+            else conf.delta_dft_kcalmol
+        )
         matched_cluster = None
         for cl in clusters:
-            if abs(conf.delta_dft_kcalmol - cl[0].delta_dft_kcalmol) <= energy_tol_kcalmol:
+            cl_ref = (
+                cl[0].delta_gibbs_kcalmol
+                if (use_gibbs and cl[0].delta_gibbs_kcalmol is not None)
+                else cl[0].delta_dft_kcalmol
+            )
+            if abs(ref_val - cl_ref) <= energy_tol_kcalmol:
                 matched_cluster = cl
                 break
         if matched_cluster is not None:
@@ -87,7 +122,7 @@ def calculate_thermodynamics(
     for cl in clusters:
         deg = len(cl)
         for conf in cl:
-            conf.degeneracy = max(conf.degeneracy, deg)
+            conf.degeneracy = deg
 
     return valid_confs
 
@@ -97,15 +132,18 @@ def calculate_ensemble_observables(
     temperature_k: float = 298.15
 ) -> Dict[str, Optional[float]]:
     """Calculates Boltzmann ensemble-averaged properties and conformational entropy.
-    
+
     Observables computed:
       - ensemble_dipole_debye: <mu> = sum(p_i * mu_i)
       - ensemble_homo_ev: <HOMO> = sum(p_i * HOMO_i)
       - ensemble_lumo_ev: <LUMO> = sum(p_i * LUMO_i)
       - ensemble_gap_ev: <Gap> = sum(p_i * Gap_i)
-      - conformational_entropy_cal_mol_k: S_conf = -R * sum(p_i * ln(p_i))
+      - conformational_entropy_cal_mol_k: S_conf = -R * sum(p_i * ln(p_i / g_i))
       - conformational_free_energy_kcalmol: -T * S_conf
     """
+    if temperature_k <= 0:
+        raise ValueError(f"temperature_k must be positive, got {temperature_k}.")
+
     valid_confs = [c for c in conformers if c.boltzmann_pop is not None and c.boltzmann_pop > 0]
     if not valid_confs:
         return {
@@ -120,11 +158,13 @@ def calculate_ensemble_observables(
     total_pop = sum(c.boltzmann_pop for c in valid_confs)
     weights = [c.boltzmann_pop / total_pop for c in valid_confs]
 
-    # 1. Conformational entropy of mixing: S_conf = -R * sum(p_i * ln(p_i))
+    # 1. Conformational mixing entropy with explicit statistical weight g_i:
+    #    S_conf = -R * sum(p_i * ln(p_i / g_i))
     s_conf = 0.0
-    for p in weights:
+    for conf, p in zip(valid_confs, weights):
         if p > 1e-12:
-            s_conf -= R_GAS_CAL * p * math.log(p)
+            g_i = max(1, int(getattr(conf, "statistical_weight", 1)))
+            s_conf -= R_GAS_CAL * p * math.log(p / g_i)
 
     # Free energy stabilization from conformational multiplicity: -T * S_conf (kcal/mol)
     g_conf = -(temperature_k * s_conf) / 1000.0

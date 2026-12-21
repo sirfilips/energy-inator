@@ -21,12 +21,12 @@ def run_calculation_job(cfg: Dict[str, Any]):
         entries = cfg.get("direct_smiles_entries") or []
         invalid_lines = cfg.get("direct_invalid_lines") or []
         if not entries:
-            st.error("Inserire almeno uno SMILES valido nella lista conformeri prima di avviare il calcolo.")
+            st.error("Please enter at least one valid SMILES in the conformer list before starting the calculation.")
             return
         if invalid_lines:
-            st.warning(f"Attenzione: {len(invalid_lines)} riga/e non valida/e nella lista verranno ignorate.")
+            st.warning(f"Warning: {len(invalid_lines)} invalid line(s) in the list will be ignored.")
     elif not smiles:
-        st.error("Inserire una stringa SMILES valida prima di avviare il calcolo.")
+        st.error("Please enter a valid SMILES string before starting the calculation.")
         return
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -106,8 +106,8 @@ def run_calculation_job(cfg: Dict[str, Any]):
     if cfg["override_mult"]:
         cmd.extend(["--multiplicity", str(int(cfg["manual_mult"]))])
 
-    prog_bar = st.progress(5, text="Inizializzazione del processo quantistico isolato...")
-    log_expander = st.expander("Console di Esecuzione (Output in tempo reale)", expanded=True)
+    prog_bar = st.progress(5, text="Initializing isolated quantum calculation process...")
+    log_expander = st.expander("Execution Console (Live output)", expanded=True)
     with log_expander:
         log_box = st.empty()
 
@@ -130,56 +130,56 @@ def run_calculation_job(cfg: Dict[str, Any]):
 
     all_lines = []
     curr_pct = 5
-    curr_text = "Inizializzazione..."
+    curr_text = "Initializing..."
 
     try:
         for line in iter(proc.stdout.readline, ''):
             all_lines.append(line)
             lower_line = line.lower()
 
-            if "preparazione geometria 3d" in lower_line:
+            if "preparing initial 3d geometry" in lower_line:
                 curr_pct = 20
-                curr_text = "Preparazione geometria 3D e valutazione Force Field..."
+                curr_text = "Preparing 3D geometry and Force Field evaluation..."
                 prog_bar.progress(curr_pct, text=curr_text)
 
-            elif "generazione di" in lower_line or "generati" in lower_line:
+            elif "generating " in lower_line or "generated " in lower_line:
                 curr_pct = 15
-                curr_text = "Generazione conformeri 3D con ETKDGv3..."
+                curr_text = "Generating 3D conformers with ETKDGv3..."
                 prog_bar.progress(curr_pct, text=curr_text)
 
-            elif "ottimizzazione conformeri" in lower_line or "mmff" in lower_line or "uff" in lower_line:
+            elif "optimizing conformers" in lower_line or "mmff" in lower_line or "uff" in lower_line:
                 curr_pct = 25
-                curr_text = f"Pre-ottimizzazione con campo di forze ({cfg['ff_choice'].upper()})..."
+                curr_text = f"Pre-optimizing with force field ({cfg['ff_choice'].upper()})..."
                 prog_bar.progress(curr_pct, text=curr_text)
 
-            elif "conformeri unici selezionati" in lower_line or "finestra energetica" in lower_line:
+            elif "unique conformers selected" in lower_line or "energy window" in lower_line:
                 curr_pct = 35
-                curr_text = "Filtraggio per simmetria RMSD ed energy window..."
+                curr_text = "Filtering by symmetry-aware RMSD and energy window..."
                 prog_bar.progress(curr_pct, text=curr_text)
 
-            elif "progresso dft:" in lower_line or "psi4 quantum" in lower_line:
+            elif "dft progress:" in lower_line or "psi4 quantum" in lower_line or "psi4 direct" in lower_line:
                 match = re.search(r'\[(\d+)/(\d+)\]', line)
                 if match:
                     step = int(match.group(1))
                     total = int(match.group(2))
                     pct = 35 + int((step / total) * 45)
                     curr_pct = min(85, max(curr_pct, pct))
-                    curr_text = f"Calcolo quantistico Psi4 ({cfg['method'].upper()}/{cfg['basis']}): conformero {step} di {total}..."
+                    curr_text = f"Psi4 quantum calculation ({cfg['method'].upper()}/{cfg['basis']}): conformer {step} of {total}..."
                     prog_bar.progress(curr_pct, text=curr_text)
 
-            elif "deduplicazione post-dft" in lower_line or "conformeri collassati" in lower_line:
+            elif "post-dft deduplication" in lower_line or "collapsed conformers" in lower_line:
                 curr_pct = 88
-                curr_text = "Deduplicazione geometrica post-DFT dei minimi collassati..."
+                curr_text = "Post-DFT geometric deduplication of collapsed minima..."
                 prog_bar.progress(curr_pct, text=curr_text)
 
-            elif "calcolo frequenze" in lower_line or "frequenze vibrazionali" in lower_line:
+            elif "calculating vibrational frequencies" in lower_line or "vibrational frequencies" in lower_line:
                 curr_pct = 92
-                curr_text = "Calcolo frequenze vibrazionali e correzioni termiche (Gibbs)..."
+                curr_text = "Computing vibrational frequencies and thermal corrections (Gibbs)..."
                 prog_bar.progress(curr_pct, text=curr_text)
 
-            elif "report excel" in lower_line or "esportato con successo" in lower_line:
+            elif "excel report" in lower_line or "exported successfully" in lower_line:
                 curr_pct = 96
-                curr_text = "Analisi termodinamica di Boltzmann ed esportazione dati..."
+                curr_text = "Boltzmann thermodynamic analysis and data export..."
                 prog_bar.progress(curr_pct, text=curr_text)
 
             log_box.code("".join(all_lines[-20:]), language="log")
@@ -188,18 +188,18 @@ def run_calculation_job(cfg: Dict[str, Any]):
         ret_code = proc.wait()
 
         if ret_code == 0:
-            prog_bar.progress(100, text="Calcolo completato con successo!")
+            prog_bar.progress(100, text="Calculation completed successfully!")
             json_file = os.path.join(run_output_dir, "result.json")
             if os.path.exists(json_file):
                 res = CalculationResult.from_json(json_file)
                 st.session_state.calc_result = res
-                st.success(f"Calcolo terminato con successo in {res.elapsed_time:.1f} secondi.")
+                st.success(f"Calculation finished successfully in {res.elapsed_time:.1f} seconds.")
                 st.rerun()
             else:
-                st.error("Il processo è terminato ma 'result.json' non è stato trovato.")
+                st.error("Process finished, but 'result.json' was not found.")
         else:
             prog_bar.empty()
-            st.error(f"Errore durante l'esecuzione del calcolo (Codice di uscita: {ret_code}).")
+            st.error(f"Error during calculation execution (exit code: {ret_code}).")
             st.code("".join(all_lines), language="log")
 
     finally:
@@ -213,9 +213,8 @@ def stop_active_calculation():
         try:
             proc.terminate()
             proc.kill()
-            st.warning("Calcolo interrotto dall'utente.")
+            st.warning("Calculation stopped by user.")
         except Exception as e:
-            st.error(f"Errore durante interruzione: {e}")
+            st.error(f"Error while stopping calculation: {e}")
         st.session_state["active_proc"] = None
         st.rerun()
-

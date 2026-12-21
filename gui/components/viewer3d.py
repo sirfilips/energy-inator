@@ -19,7 +19,7 @@ def render_3d_mol(
     style: str = 'ball_and_stick',
     show_labels: bool = True,
     spin: bool = False,
-    surface_type: str = 'Nessuna',
+    surface_type: str = 'None',
     surface_opacity: float = 0.65,
     orbital_cube_data: str = None,
     orbital_isoval: float = 0.03,
@@ -41,7 +41,7 @@ def render_3d_mol(
 
     if surface_type == 'Van der Waals (VDW)':
         view.addSurface(py3Dmol.VDW, {'opacity': surface_opacity, 'color': 'white'})
-    elif surface_type == 'Accessibile al Solvente (SAS)':
+    elif surface_type == 'Solvent-Accessible (SAS)':
         view.addSurface(py3Dmol.SAS, {'opacity': surface_opacity, 'color': '#38bdf8'})
 
     # Molecular orbital isosurface rendering (positive lobe in cyan/blue, negative lobe in coral/red)
@@ -108,12 +108,12 @@ def build_interactive_pes_html(
     dihedral_atoms: Tuple[int, int, int, int],
     atom_names: List[str],
     min_idx: int = 0,
-    title: str = "Curva di Potenziale Torsionale",
+    title: str = "Torsional Potential Energy Curve",
     height: int = 540
 ) -> str:
     """Builds a self-contained HTML widget coupling Plotly 1D PES hover with 3Dmol.js frame updates."""
     if not angles or not xyz_list:
-        return "<div>Nessun dato disponibile per la visualizzazione PES.</div>"
+        return "<div>No data available for PES visualization.</div>"
 
     safe_min_idx = min(max(0, int(min_idx)), len(xyz_list) - 1)
     ref_xyz = xyz_list[safe_min_idx]
@@ -168,21 +168,21 @@ def build_interactive_pes_html(
     </div>
     <div style="flex:1; min-width:300px; display:flex; flex-direction:column; gap:8px; background:rgba(15,23,42,0.04); border:1px solid rgba(148,163,184,0.28); border-radius:10px; padding:10px;">
       <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-        <span style="font-weight:700; font-size:14px; color:#38bdf8;">Preview 3D Sincronizzata</span>
+        <span style="font-weight:700; font-size:14px; color:#38bdf8;">Synchronized 3D Preview</span>
         <span id="{badge_id}" style="font-size:12.5px; font-weight:600; background:rgba(56,189,248,0.14); color:#0284c7; border:1px solid rgba(56,189,248,0.35); border-radius:6px; padding:3px 9px;"></span>
       </div>
       <div id="{mol_id}" style="position:relative; width:100%; height:{viewer_height}px; background:#ffffff; border-radius:8px; border:1px solid #cbd5e1; overflow:hidden;"></div>
       <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
         <button id="{play_id}" type="button" style="cursor:pointer; border:none; border-radius:6px; padding:5px 11px; font-size:12px; font-weight:600; background:#0284c7; color:#ffffff;">Play</button>
         <input id="{slider_id}" type="range" min="0" max="{len(angles) - 1}" value="{safe_min_idx}" step="1" style="flex:1; min-width:110px; accent-color:#0284c7; cursor:pointer;" />
-        <button id="{reset_id}" type="button" style="cursor:pointer; border:1px solid rgba(148,163,184,0.5); border-radius:6px; padding:4px 9px; font-size:12px; font-weight:600; background:transparent; color:#64748b;">Reset vista</button>
+        <button id="{reset_id}" type="button" style="cursor:pointer; border:1px solid rgba(148,163,184,0.5); border-radius:6px; padding:4px 9px; font-size:12px; font-weight:600; background:transparent; color:#64748b;">Reset view</button>
       </div>
       <div style="display:flex; align-items:center; gap:14px; font-size:12px; color:#64748b; flex-wrap:wrap;">
         <label style="display:inline-flex; align-items:center; gap:5px; cursor:pointer;">
-          <input id="{hl_id}" type="checkbox" checked /> Evidenzia diedro
+          <input id="{hl_id}" type="checkbox" checked /> Highlight dihedral
         </label>
         <label style="display:inline-flex; align-items:center; gap:5px; cursor:pointer;">
-          <input id="{lbl_id}" type="checkbox" checked /> Etichette atomiche
+          <input id="{lbl_id}" type="checkbox" checked /> Atom labels
         </label>
       </div>
     </div>
@@ -216,7 +216,7 @@ def build_interactive_pes_html(
       const existing = document.querySelector('script[data-pes-src="' + url + '"]');
       if (existing) {{
         existing.addEventListener("load", () => resolve());
-        existing.addEventListener("error", () => reject(new Error("Impossibile caricare " + url)));
+        existing.addEventListener("error", () => reject(new Error("Unable to load " + url)));
         return;
       }}
       const tag = document.createElement("script");
@@ -224,7 +224,7 @@ def build_interactive_pes_html(
       tag.async = true;
       tag.setAttribute("data-pes-src", url);
       tag.onload = () => resolve();
-      tag.onerror = () => reject(new Error("Impossibile caricare " + url));
+      tag.onerror = () => reject(new Error("Unable to load " + url));
       document.head.appendChild(tag);
     }});
   }}
@@ -233,7 +233,7 @@ def build_interactive_pes_html(
     const ang = data.angles[idx];
     const d = data.deltas[idx];
     const dStr = (d === null || d === undefined) ? "N/A" : Number(d).toFixed(2) + " kcal/mol";
-    badgeEl.textContent = "Angolo: " + ang + "°  |  ΔE: " + dStr;
+    badgeEl.textContent = "Angle: " + ang + "°  |  ΔE: " + dStr;
   }}
 
   function applyMolStyles() {{
@@ -303,7 +303,7 @@ def build_interactive_pes_html(
       stopPlay();
       return;
     }}
-    playBtn.textContent = "Pausa";
+    playBtn.textContent = "Pause";
     playTimer = setInterval(() => {{
       const next = (activeIdx + 1) % data.angles.length;
       setActiveFrame(next);
@@ -360,26 +360,26 @@ def build_interactive_pes_html(
         y: data.deltas,
         type: "scatter",
         mode: "lines+markers",
-        name: "Profilo Energetico",
+        name: "Energy Profile",
         line: {{ color: "#38bdf8", width: 2.5 }},
         marker: {{ size: 7, color: "#0ea5e9" }},
-        hovertemplate: "Angolo: %{{x}}°<br>ΔE: %{{y:.2f}} kcal/mol<extra></extra>"
+        hovertemplate: "Angle: %{{x}}°<br>ΔE: %{{y:.2f}} kcal/mol<extra></extra>"
       }},
       {{
         x: [minAng],
         y: [minVal],
         type: "scatter",
         mode: "markers",
-        name: "Minimo Assoluto",
+        name: "Global Minimum",
         marker: {{ symbol: "star", size: 14, color: "#10b981", line: {{ color: "#ffffff", width: 1.5 }} }},
-        hovertemplate: "Minimo Globale: %{{x}}° (%{{y:.2f}} kcal/mol)<extra></extra>"
+        hovertemplate: "Global Minimum: %{{x}}° (%{{y:.2f}} kcal/mol)<extra></extra>"
       }},
       {{
         x: [initAng],
         y: [initVal],
         type: "scatter",
         mode: "markers",
-        name: "Frame 3D Attivo",
+        name: "Active 3D Frame",
         marker: {{ symbol: "circle", size: 12, color: "#f59e0b", line: {{ color: "#ffffff", width: 2 }} }},
         hoverinfo: "skip"
       }}
@@ -387,8 +387,8 @@ def build_interactive_pes_html(
 
     const layout = {{
       title: {{ text: data.title, font: {{ size: 14 }} }},
-      xaxis: {{ title: "Angolo Diedro (°)", tickmode: "linear", tick0: 0, dtick: 30, range: [-5, 365] }},
-      yaxis: {{ title: "Delta E Relativo (kcal/mol)" }},
+      xaxis: {{ title: "Dihedral Angle (°)", tickmode: "linear", tick0: 0, dtick: 30, range: [-5, 365] }},
+      yaxis: {{ title: "Relative ΔE (kcal/mol)" }},
       hovermode: "x",
       margin: {{ l: 52, r: 20, t: 46, b: 48 }},
       legend: {{ orientation: "h", y: -0.18 }},
@@ -429,7 +429,7 @@ def build_interactive_pes_html(
     }});
   }}).catch((err) => {{
     errEl.style.display = "block";
-    errEl.textContent = "Errore caricamento visualizzatore interattivo PES: " + (err && err.message ? err.message : err);
+    errEl.textContent = "Error loading interactive PES viewer: " + (err && err.message ? err.message : err);
   }});
 }})();
 </script>
@@ -443,7 +443,7 @@ def render_interactive_pes_viewer(
     dihedral_atoms: Tuple[int, int, int, int],
     atom_names: List[str],
     min_idx: int = 0,
-    title: str = "Curva di Potenziale Torsionale",
+    title: str = "Torsional Potential Energy Curve",
     height: int = 540
 ):
     """Renders the synchronized Plotly PES curve + 3Dmol.js conformer viewer in Streamlit."""
@@ -467,8 +467,8 @@ def build_interactive_ring_html(
     ring_atoms: List[int],
     atom_names: List[str],
     min_idx: int = 0,
-    title: str = "Profilo Energetico d'Anello",
-    x_axis_title: str = "Coordinata Conformazionale (°)",
+    title: str = "Ring Energy Profile",
+    x_axis_title: str = "Conformational Coordinate (°)",
     pseudo_x: Optional[List[float]] = None,
     pseudo_delta_kcalmol: Optional[List[Optional[float]]] = None,
     pseudo_xyz_list: Optional[List[str]] = None,
@@ -477,7 +477,7 @@ def build_interactive_ring_html(
 ) -> str:
     """Builds an interactive HTML widget coupling 1D/dual-branch ring inversion curves with 3Dmol.js."""
     if not coords_x or not xyz_list:
-        return "<div>Nessun dato disponibile per la visualizzazione dell'anello.</div>"
+        return "<div>No data available for ring visualization.</div>"
 
     safe_min_idx = min(max(0, int(min_idx)), len(xyz_list) - 1)
     ref_xyz = xyz_list[safe_min_idx]
@@ -548,21 +548,21 @@ def build_interactive_ring_html(
     </div>
     <div style="flex:1; min-width:300px; display:flex; flex-direction:column; gap:8px; background:rgba(15,23,42,0.04); border:1px solid rgba(148,163,184,0.28); border-radius:10px; padding:10px;">
       <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-        <span style="font-weight:700; font-size:14px; color:#ec4899;">Preview 3D Anello Sincronizzata</span>
+        <span style="font-weight:700; font-size:14px; color:#ec4899;">Synchronized 3D Ring Preview</span>
         <span id="{badge_id}" style="font-size:12px; font-weight:600; background:rgba(236,72,153,0.12); color:#db2777; border:1px solid rgba(236,72,153,0.35); border-radius:6px; padding:3px 9px;"></span>
       </div>
       <div id="{mol_id}" style="position:relative; width:100%; height:{viewer_height}px; background:#ffffff; border-radius:8px; border:1px solid #cbd5e1; overflow:hidden;"></div>
       <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
         <button id="{play_id}" type="button" style="cursor:pointer; border:none; border-radius:6px; padding:5px 11px; font-size:12px; font-weight:600; background:#db2777; color:#ffffff;">Play</button>
         <input id="{slider_id}" type="range" min="0" max="{total_frames - 1}" value="{safe_min_idx}" step="1" style="flex:1; min-width:110px; accent-color:#db2777; cursor:pointer;" />
-        <button id="{reset_id}" type="button" style="cursor:pointer; border:1px solid rgba(148,163,184,0.5); border-radius:6px; padding:4px 9px; font-size:12px; font-weight:600; background:transparent; color:#64748b;">Reset vista</button>
+        <button id="{reset_id}" type="button" style="cursor:pointer; border:1px solid rgba(148,163,184,0.5); border-radius:6px; padding:4px 9px; font-size:12px; font-weight:600; background:transparent; color:#64748b;">Reset view</button>
       </div>
       <div style="display:flex; align-items:center; gap:14px; font-size:12px; color:#64748b; flex-wrap:wrap;">
         <label style="display:inline-flex; align-items:center; gap:5px; cursor:pointer;">
-          <input id="{hl_id}" type="checkbox" checked /> Evidenzia anello
+          <input id="{hl_id}" type="checkbox" checked /> Highlight ring
         </label>
         <label style="display:inline-flex; align-items:center; gap:5px; cursor:pointer;">
-          <input id="{lbl_id}" type="checkbox" checked /> Etichette atomiche
+          <input id="{lbl_id}" type="checkbox" checked /> Atom labels
         </label>
       </div>
     </div>
@@ -612,14 +612,14 @@ def build_interactive_ring_html(
   function getPointCoords(frameIdx) {{
     if (frameIdx < data.mainCount) {{
       return {{
-        branch: data.hasPseudo ? "Inversione" : "Scansione",
+        branch: data.hasPseudo ? "Inversion" : "Scan",
         x: data.mainX[frameIdx],
         y: data.mainY[frameIdx]
       }};
     }}
     const pIdx = frameIdx - data.mainCount;
     return {{
-      branch: "Pseudorotazione",
+      branch: "Pseudorotation",
       x: data.pseudoX[pIdx],
       y: data.pseudoY[pIdx]
     }};
@@ -700,7 +700,7 @@ def build_interactive_ring_html(
       stopPlay();
       return;
     }}
-    playBtn.textContent = "Pausa";
+    playBtn.textContent = "Pause";
     playTimer = setInterval(() => {{
       const next = (activeIdx + 1) % data.totalFrames;
       setActiveFrame(next);
@@ -750,10 +750,10 @@ def build_interactive_ring_html(
         y: data.mainY,
         type: "scatter",
         mode: "lines+markers",
-        name: data.hasPseudo ? "Inversione (Sedia → Semi-sedia → Twist)" : "Profilo Endociclico",
+        name: data.hasPseudo ? "Inversion (Chair → Half-Chair → Twist)" : "Endocyclic Profile",
         line: {{ color: "#ec4899", width: 3, shape: "spline" }},
         marker: {{ size: 6, color: "#db2777" }},
-        hovertemplate: (data.hasPseudo ? "Inversione" : "Angolo") + ": %{{x}}°<br>ΔE: %{{y:.2f}} kcal/mol<extra></extra>"
+        hovertemplate: (data.hasPseudo ? "Inversion" : "Angle") + ": %{{x}}°<br>ΔE: %{{y:.2f}} kcal/mol<extra></extra>"
       }}
     ];
 
@@ -763,10 +763,10 @@ def build_interactive_ring_html(
         y: data.pseudoY,
         type: "scatter",
         mode: "lines+markers",
-        name: "Pseudorotazione (Twist ↔ Barca)",
+        name: "Pseudorotation (Twist ↔ Boat)",
         line: {{ color: "#06b6d4", width: 2.5, dash: "dot", shape: "spline" }},
         marker: {{ size: 6, color: "#0891b2" }},
-        hovertemplate: "Pseudorotazione: %{{x}}°<br>ΔE: %{{y:.2f}} kcal/mol<extra></extra>"
+        hovertemplate: "Pseudorotation: %{{x}}°<br>ΔE: %{{y:.2f}} kcal/mol<extra></extra>"
       }});
     }}
 
@@ -776,7 +776,7 @@ def build_interactive_ring_html(
       y: [initPt.y !== null && initPt.y !== undefined ? initPt.y : 0],
       type: "scatter",
       mode: "markers",
-      name: "Frame 3D Attivo",
+      name: "Active 3D Frame",
       marker: {{ symbol: "circle", size: 13, color: "#f59e0b", line: {{ color: "#ffffff", width: 2 }} }},
       hoverinfo: "skip"
     }});
@@ -799,7 +799,7 @@ def build_interactive_ring_html(
     const layout = {{
       title: {{ text: data.title, font: {{ size: 14 }} }},
       xaxis: {{ title: data.xAxisTitle }},
-      yaxis: {{ title: "Delta E Relativo (kcal/mol)" }},
+      yaxis: {{ title: "Relative ΔE (kcal/mol)" }},
       hovermode: "closest",
       margin: {{ l: 52, r: 20, t: 46, b: 56 }},
       legend: {{ orientation: "h", y: -0.20 }},
@@ -836,7 +836,7 @@ def build_interactive_ring_html(
     }});
   }}).catch((err) => {{
     errEl.style.display = "block";
-    errEl.textContent = "Errore caricamento visualizzatore interattivo anello: " + (err && err.message ? err.message : err);
+    errEl.textContent = "Error loading interactive ring viewer: " + (err && err.message ? err.message : err);
   }});
 }})();
 </script>
@@ -850,8 +850,8 @@ def render_interactive_ring_viewer(
     ring_atoms: List[int],
     atom_names: List[str],
     min_idx: int = 0,
-    title: str = "Profilo Energetico d'Anello",
-    x_axis_title: str = "Coordinata Conformazionale (°)",
+    title: str = "Ring Energy Profile",
+    x_axis_title: str = "Conformational Coordinate (°)",
     pseudo_x: Optional[List[float]] = None,
     pseudo_delta_kcalmol: Optional[List[Optional[float]]] = None,
     pseudo_xyz_list: Optional[List[str]] = None,
@@ -875,4 +875,3 @@ def render_interactive_ring_viewer(
         height=height
     )
     components.html(html, height=height + 70)
-

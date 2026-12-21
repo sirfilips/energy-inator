@@ -1,7 +1,6 @@
 """Tests for the energyinator.geometry module."""
 
 import numpy as np
-import pytest
 from rdkit import Chem
 from energyinator.geometry import (
     parse_xyz,
@@ -12,7 +11,10 @@ from energyinator.geometry import (
     calc_dihedral,
     kabsch_align_xyz,
     mol_from_smiles_and_xyz,
-    find_rotatable_dihedrals
+    find_rotatable_dihedrals,
+    find_rings,
+    calc_cremer_pople_6,
+    classify_6_ring_conformation,
 )
 
 SAMPLE_XYZ = """3
@@ -80,3 +82,42 @@ def test_find_rotatable_dihedrals():
     assert len(atoms) == 4
     assert len(set(atoms)) == 4
 
+
+def test_cremer_pople_and_classification():
+    # Regular planar hexagon (benzene-like)
+    angles = np.linspace(0, 2 * np.pi, 6, endpoint=False)
+    planar = np.column_stack([1.4 * np.cos(angles), 1.4 * np.sin(angles), np.zeros(6)])
+    q_p, th_p, ph_p = calc_cremer_pople_6(planar)
+    assert q_p < 1e-6
+    assert classify_6_ring_conformation(q_p, th_p, ph_p) == "Planar"
+
+    # Ideal chair (alternating +/- z displacements)
+    z_chair = np.array([0.23, -0.23, 0.23, -0.23, 0.23, -0.23])
+    chair = np.column_stack([1.4 * np.cos(angles), 1.4 * np.sin(angles), z_chair])
+    q_c, th_c, ph_c = calc_cremer_pople_6(chair)
+    assert q_c > 0.4
+    assert classify_6_ring_conformation(q_c, th_c, ph_c) == "Chair"
+
+    # Ideal boat (phi = 0, cos(2*angle) pattern)
+    z_boat = 0.4 * np.cos(2 * angles)
+    boat = np.column_stack([1.4 * np.cos(angles), 1.4 * np.sin(angles), z_boat])
+    q_b, th_b, ph_b = calc_cremer_pople_6(boat)
+    assert abs(th_b - 90.0) < 1e-3
+    assert classify_6_ring_conformation(q_b, th_b, ph_b) == "Boat"
+
+    # Ideal twist-boat (phi = 30 deg, sin(2*angle) pattern)
+    z_twist = 0.4 * np.sin(2 * angles)
+    twist = np.column_stack([1.4 * np.cos(angles), 1.4 * np.sin(angles), z_twist])
+    q_t, th_t, ph_t = calc_cremer_pople_6(twist)
+    assert abs(th_t - 90.0) < 1e-3
+    assert classify_6_ring_conformation(q_t, th_t, ph_t) == "Twist-Boat"
+
+
+def test_mol_from_smiles_and_xyz_deterministic():
+    m1 = mol_from_smiles_and_xyz("CC1CCCCC1", "", random_seed=42)
+    m2 = mol_from_smiles_and_xyz("CC1CCCCC1", "", random_seed=42)
+    c1 = np.array([list(m1.GetConformer(0).GetAtomPosition(i)) for i in range(m1.GetNumAtoms())])
+    c2 = np.array([list(m2.GetConformer(0).GetAtomPosition(i)) for i in range(m2.GetNumAtoms())])
+    assert np.allclose(c1, c2, atol=1e-6)
+    rings = find_rings(m1)
+    assert len(rings) == 1 and rings[0]["size"] == 6

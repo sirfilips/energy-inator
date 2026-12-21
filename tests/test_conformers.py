@@ -49,16 +49,17 @@ def test_deduplicate_post_dft():
     mol, _, _ = prepare_molecule("CCCC")
     confs = generate_conformers_rdkit(mol, n_conformers=5, rmsd_threshold=0.1)
     xyz_0 = Chem.MolToXYZBlock(mol, confId=confs[0])
-    
+
     # Create two identical conformer results
     c0 = ConformerResult(conf_id=0, ff_energy=2.0, dft_energy_hartree=-157.0, dft_energy_kcalmol=-98000.0, xyz_optimized=xyz_0)
     c1 = ConformerResult(conf_id=1, ff_energy=2.1, dft_energy_hartree=-157.0, dft_energy_kcalmol=-98000.0, xyz_optimized=xyz_0)
 
-    # With post-DFT deduplication, c1 should collapse into c0
+    # With post-DFT deduplication, c1 should collapse into c0 (incrementing collapsed_count, NOT physical degeneracy)
     unique = deduplicate_post_dft(mol, [c0, c1], rmsd_threshold=0.15)
     assert len(unique) == 1
     assert unique[0].conf_id == 0
-    assert unique[0].degeneracy == 2
+    assert unique[0].collapsed_count == 2
+    assert unique[0].degeneracy == 1
 
 
 def test_compute_pairwise_rmsd_matrix():

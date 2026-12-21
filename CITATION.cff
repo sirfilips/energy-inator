@@ -1,0 +1,32 @@
+cff-version: 1.2.0
+message: "If you use Energyinator in your research, education, or software, please cite it using the metadata below."
+type: software
+title: "Energyinator: Hybrid 3-Tier Framework for Conformational Sampling, Semiempirical Screening (GFN-xTB), and Quantum Chemistry (Psi4)"
+version: "1.1.0"
+date-released: "2026-12-21"
+license: MIT
+repository-code: "https://github.com/sirfilips/energy-inator"
+url: "https://github.com/sirfilips/energy-inator"
+abstract: >-
+  Energyinator is an open-source Python platform that integrates RDKit (ETKDGv3
+  and classical force fields), GFN-xTB semiempirical tight-binding methods, and
+  Psi4 ab initio/DFT quantum chemistry into a unified 3-tier hierarchical workflow
+  with an interactive Streamlit Molecular Studio, torsional and ring-inversion PES
+  scans, Boltzmann ensemble thermodynamics, 3D orbital isosurface visualization,
+  and FAIR/HPC-ready exports for ORCA and Gaussian.
+keywords:
+  - computational chemistry
+  - quantum chemistry
+  - conformer generation
+  - conformational analysis
+  - rdkit
+  - psi4
+  - gfn-xtb
+  - dft
+  - potential energy surface
+  - streamlit
+  - fair data
+authors:
+  - family-names: Zanardi
+    given-names: Filippo
+    # orcid: "https://orcid.org/0000-0000-0000-0000"

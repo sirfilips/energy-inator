@@ -1,23 +1,22 @@
 """Geometric utilities, coordinate transformations, and XYZ handling for molecular modeling."""
 
-import re
 import numpy as np
 from typing import Any, List, Tuple, Optional, Dict
 from rdkit import Chem
-from rdkit.Chem import rdMolTransforms, AllChem
+from rdkit.Chem import AllChem
 from rdkit.Geometry import Point3D
 
 
 def parse_xyz(xyz_str: str) -> Tuple[List[str], np.ndarray]:
     """Parses an XYZ coordinate string into atomic symbols and an Nx3 NumPy coordinate array.
-    
+
     Correctly handles standard 2-line XYZ headers (atom count and comment line)
     as well as raw coordinate lines.
     """
     lines = xyz_str.strip().splitlines()
     if len(lines) >= 2 and lines[0].strip().isdigit():
         lines = lines[2:]
-        
+
     symbols: List[str] = []
     coords: List[List[float]] = []
     for line in lines:
@@ -25,7 +24,7 @@ def parse_xyz(xyz_str: str) -> Tuple[List[str], np.ndarray]:
         if len(parts) >= 4:
             symbols.append(parts[0])
             coords.append([float(parts[1]), float(parts[2]), float(parts[3])])
-            
+
     return symbols, np.array(coords, dtype=np.float64)
 
 
@@ -66,7 +65,7 @@ def calc_dihedral(p1: np.ndarray, p2: np.ndarray, p3: np.ndarray, p4: np.ndarray
     p2 = np.asarray(p2)
     p3 = np.asarray(p3)
     p4 = np.asarray(p4)
-    
+
     b0 = -1.0 * (p2 - p1)
     b1 = p3 - p2
     b2 = p4 - p3
@@ -188,16 +187,23 @@ def align_xyz_on_subset(
     return format_xyz(symbols_tgt, Q_aligned, comment="Aligned ring frame")
 
 
-def mol_from_smiles_and_xyz(smiles: str, xyz_str: str) -> Chem.Mol:
-    """Builds an RDKit Chem.Mol with explicit hydrogens and conformer 0 populated from an XYZ string."""
+def mol_from_smiles_and_xyz(smiles: str, xyz_str: str, random_seed: int = 42) -> Chem.Mol:
+    """Builds an RDKit Chem.Mol with explicit hydrogens and conformer 0 populated from an XYZ string.
+
+    If xyz_str is empty or mismatched in atom count, falls back to deterministic seeded ETKDGv3 embedding.
+    """
     mol_base = Chem.MolFromSmiles(smiles)
     if mol_base is None:
-        raise ValueError(f"SMILES non valido: '{smiles}'")
+        raise ValueError(f"Invalid SMILES: '{smiles}'")
     mol = Chem.AddHs(mol_base)
-    
+
     symbols, coords = parse_xyz(xyz_str)
     if len(symbols) != mol.GetNumAtoms():
-        AllChem.EmbedMolecule(mol)
+        params = AllChem.ETKDGv3()
+        params.randomSeed = int(random_seed)
+        cid = AllChem.EmbedMolecule(mol, params)
+        if cid == -1:
+            AllChem.EmbedMolecule(mol, randomSeed=int(random_seed), useRandomCoords=True)
         return mol
 
     conf = Chem.Conformer(mol.GetNumAtoms())
@@ -209,9 +215,9 @@ def mol_from_smiles_and_xyz(smiles: str, xyz_str: str) -> Chem.Mol:
     return mol
 
 
-def find_rotatable_dihedrals(mol: Chem.Mol) -> List[Dict[str, any]]:
+def find_rotatable_dihedrals(mol: Chem.Mol) -> List[Dict[str, Any]]:
     """Detects rotatable bonds and suggests 4-atom dihedral definitions (a1-a2-a3-a4).
-    
+
     Returns a list of dicts with:
       - 'atoms': (a1, a2, a3, a4)
       - 'bond': (a2, a3)
@@ -221,14 +227,14 @@ def find_rotatable_dihedrals(mol: Chem.Mol) -> List[Dict[str, any]]:
     pattern = Chem.MolFromSmarts("[!$(*#*)&!D1]-!@[!$(*#*)&!D1]")
     if not pattern:
         return []
-    
+
     matches = mol.GetSubstructMatches(pattern)
     dihedrals = []
-    
+
     for (a2, a3) in matches:
         atom2 = mol.GetAtomWithIdx(a2)
         atom3 = mol.GetAtomWithIdx(a3)
-        
+
         # Pick a neighbor for a2 distinct from a3
         a1 = None
         for n in atom2.GetNeighbors():
@@ -237,7 +243,7 @@ def find_rotatable_dihedrals(mol: Chem.Mol) -> List[Dict[str, any]]:
                 # Prefer heavy atoms over H if possible
                 if a1 is None or (n.GetAtomicNum() > 1 and mol.GetAtomWithIdx(a1).GetAtomicNum() == 1):
                     a1 = idx
-                    
+
         # Pick a neighbor for a3 distinct from a2
         a4 = None
         for n in atom3.GetNeighbors():
@@ -245,7 +251,7 @@ def find_rotatable_dihedrals(mol: Chem.Mol) -> List[Dict[str, any]]:
             if idx != a2:
                 if a4 is None or (n.GetAtomicNum() > 1 and mol.GetAtomWithIdx(a4).GetAtomicNum() == 1):
                     a4 = idx
-                    
+
         if a1 is not None and a4 is not None and len({a1, a2, a3, a4}) == 4:
             sym1 = mol.GetAtomWithIdx(a1).GetSymbol()
             sym2 = atom2.GetSymbol()
@@ -257,7 +263,7 @@ def find_rotatable_dihedrals(mol: Chem.Mol) -> List[Dict[str, any]]:
                 "bond": (a2, a3),
                 "label": label
             })
-            
+
     return dihedrals
 
 
@@ -286,8 +292,8 @@ def find_rings(mol: Chem.Mol) -> List[Dict[str, Any]]:
                 break
 
         atom_desc = "-".join(f"{mol.GetAtomWithIdx(idx).GetSymbol()}{idx}" for idx in r)
-        arom_suffix = " [Aromatico]" if all_arom else ""
-        label = f"Anello a {size} termini ({atom_desc}){arom_suffix}"
+        arom_suffix = " [Aromatic]" if all_arom else ""
+        label = f"{size}-membered ring ({atom_desc}){arom_suffix}"
         rings.append({
             "atoms": r,
             "size": size,
@@ -298,3 +304,75 @@ def find_rings(mol: Chem.Mol) -> List[Dict[str, Any]]:
     rings.sort(key=lambda item: (item["is_aromatic"], item["size"] != 6, item["size"]))
     return rings
 
+
+def calc_cremer_pople_6(ring_coords: np.ndarray) -> Tuple[float, float, float]:
+    """Computes Cremer-Pople ring-puckering coordinates (Q, theta, phi) for a 6-membered ring.
+
+    Reference: Cremer, D.; Pople, J. A., J. Am. Chem. Soc. 1975, 97 (6), 1354-1358.
+
+    Args:
+        ring_coords: (6, 3) array of sequential ring-atom Cartesian coordinates in Å.
+
+    Returns:
+        (Q_angstrom, theta_deg, phi_deg) where:
+          - Q >= 0 is total puckering amplitude (Å)
+          - theta in [0, 180] degrees (Chair: ~0° or ~180°; Boat/Twist-Boat: ~90°)
+          - phi in [0, 360) degrees (Boat: multiples of 60°; Twist-Boat: odd multiples of 30°)
+    """
+    pts = np.asarray(ring_coords, dtype=np.float64)
+    if pts.shape != (6, 3):
+        raise ValueError(f"Expected (6, 3) ring coordinate array, got {pts.shape}.")
+
+    # Translate geometric center to origin
+    centered = pts - np.mean(pts, axis=0)
+
+    # Define mean ring plane via Cremer-Pople basis vectors R' and R''
+    j_idx = np.arange(6, dtype=np.float64)
+    angles = (2.0 * np.pi * j_idx) / 6.0
+    r_prime = np.sum(centered * np.sin(angles)[:, None], axis=0)
+    r_double = np.sum(centered * np.cos(angles)[:, None], axis=0)
+
+    normal = np.cross(r_prime, r_double)
+    norm_val = np.linalg.norm(normal)
+    if norm_val < 1e-12:
+        return 0.0, 0.0, 0.0
+    n_hat = normal / norm_val
+
+    # Out-of-plane displacements z_j along the mean-plane normal
+    z = centered @ n_hat
+
+    # Fourier amplitudes for N = 6 (m = 2 and m = 3)
+    factor_2 = np.sqrt(2.0 / 6.0)
+    a2 = factor_2 * np.sum(z * np.cos(2.0 * angles))
+    b2 = -factor_2 * np.sum(z * np.sin(2.0 * angles))
+    q2 = float(np.hypot(a2, b2))
+    phi_rad = np.arctan2(b2, a2)
+    phi_deg = float(np.degrees(phi_rad) % 360.0)
+
+    q3 = float((1.0 / np.sqrt(6.0)) * np.sum(z * ((-1.0) ** j_idx)))
+    q_total = float(np.hypot(q2, q3))
+    if q_total < 1e-12:
+        return 0.0, 0.0, 0.0
+
+    theta_deg = float(np.degrees(np.arccos(np.clip(q3 / q_total, -1.0, 1.0))))
+    return q_total, theta_deg, phi_deg
+
+
+def classify_6_ring_conformation(q_total: float, theta_deg: float, phi_deg: float) -> str:
+    """Classifies a 6-membered ring conformation from its Cremer-Pople parameters (Q, theta, phi)."""
+    if q_total < 0.05:
+        return "Planar"
+
+    # Polar angle distance from Chair poles (0° or 180°)
+    if theta_deg <= 22.0 or theta_deg >= 158.0:
+        return "Chair"
+
+    # Equatorial region around theta = 90°: Boat vs Twist-Boat
+    if 65.0 <= theta_deg <= 115.0:
+        phi_mod = phi_deg % 60.0
+        dist_to_boat = min(phi_mod, 60.0 - phi_mod)
+        if dist_to_boat <= 12.0:
+            return "Boat"
+        return "Twist-Boat"
+
+    return "Half-Chair / Envelope"
