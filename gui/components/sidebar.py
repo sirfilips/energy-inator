@@ -6,6 +6,7 @@ from gui.services.pubchem import fetch_pubchem_smiles
 from gui.services.export import mol_file_to_smiles, mol_file_to_smiles_list
 from energyinator.conformers import parse_smiles_list
 from energyinator.models import CalculationResult
+from energyinator.resources import detect_cpu_topology
 
 PROFILES = {
     "3-Tier Hierarchical Workflow (GFN2-xTB + DFT)": {
@@ -493,7 +494,7 @@ def render_sidebar():
     method_list = ["b3lyp", "wb97x-d", "pbe", "hf", "mp2"]
     method_idx = method_list.index(pref["method"]) if pref["method"] in method_list else 0
 
-    basis_list = ["6-31G(d)", "6-311+G(d,p)", "3-21G", "sto-3g", "def2-SVP"]
+    basis_list = ["6-31G(d)", "6-311+G(d,p)", "3-21G", "sto-3g", "def2-SVP", "def2-TZVP"]
     basis_idx = basis_list.index(pref["basis"]) if pref["basis"] in basis_list else 0
 
     solv_keys = list(SOLVENT_MAP.keys())
@@ -569,14 +570,53 @@ def render_sidebar():
                     xtb_top_n = st.number_input("Max xTB conformers for DFT:", min_value=1, max_value=50, value=int(pref.get("xtb_top_n", 5)), key=f"xtb_top_{profile_choice}")
 
     # Quantum Chemistry Parameters
+    cpu_topo = detect_cpu_topology()
+    phys_cores = cpu_topo["physical_cores"]
+    log_threads = cpu_topo["logical_threads"]
+    max_w = max(1, phys_cores)
+    worker_options = ["Auto"] + [str(i) for i in range(1, max_w + 1)]
+
     with st.sidebar.expander("Quantum Engine (Psi4)", expanded=True):
         method = st.selectbox("Quantum Method:", method_list, index=method_idx, key=f"m_{profile_choice}")
         basis = st.selectbox("Basis Set:", basis_list, index=basis_idx, key=f"b_{profile_choice}")
         solv_choice = st.selectbox("Implicit Solvation (PCM):", solv_keys, index=solv_idx, key=f"s_{profile_choice}")
         solvent_val = SOLVENT_MAP[solv_choice]
-        threads = st.number_input("CPU Threads:", min_value=1, max_value=os.cpu_count() or 8, value=min(8, os.cpu_count() or 4))
+        st.caption(
+            f"Detected CPU: **{phys_cores} physical cores** ({log_threads} logical threads). "
+            "Physical cores recommended for DFT."
+        )
+        threads = st.number_input(
+            "CPU Threads:",
+            min_value=1,
+            max_value=max(1, log_threads),
+            value=cpu_topo["recommended_threads"],
+        )
+        worker_choice = st.selectbox(
+            "Parallel Workers:",
+            worker_options,
+            index=0,
+            help="Auto splits CPU cores and RAM across conformers concurrently (Windows-safe isolated scratch).",
+        )
+        n_workers = None if worker_choice == "Auto" else int(worker_choice)
+        grid_preset = st.selectbox(
+            "DFT Grid / Speed Preset:",
+            ["balanced", "fast", "tight"],
+            index=0,
+            help="balanced: 75/302 pruned (QCHEM); fast: 50/194 pruned (GAU_LOOSE); tight: 75/302 unpruned (GAU_TIGHT).",
+        )
         memory = st.selectbox("RAM Memory:", ["4 GB", "8 GB", "16 GB", "32 GB"], index=1)
         sp_only = st.checkbox("Single-Point only (skip geometry optimization)", value=pref["sp_only"], key=f"sp_{profile_choice}")
+        use_sp_refinement = st.checkbox(
+            "Single-Point Refinement (Opt // SP)",
+            value=False,
+            disabled=sp_only,
+            help="Run fast geometry optimization at the selected method/basis, then refine final energies with a higher-level single-point calculation.",
+        )
+        sp_method = "wb97x-d"
+        sp_basis = "def2-SVP"
+        if use_sp_refinement and not sp_only:
+            sp_method = st.selectbox("SP Refinement Method:", ["wb97x-d", "b3lyp", "pbe", "mp2"], index=0)
+            sp_basis = st.selectbox("SP Refinement Basis:", ["def2-SVP", "def2-TZVP", "6-311+G(d,p)"], index=0)
 
     # Electronic and Thermodynamics
     with st.sidebar.expander("Electronic & Thermodynamic Parameters", expanded=False):
@@ -621,8 +661,13 @@ def render_sidebar():
         "solv_choice": solv_choice,
         "solvent_val": solvent_val,
         "threads": threads,
+        "n_workers": n_workers,
+        "grid_preset": grid_preset,
         "memory": memory,
         "sp_only": sp_only,
+        "use_sp_refinement": use_sp_refinement and not sp_only,
+        "sp_method": sp_method,
+        "sp_basis": sp_basis,
         "temp_k": temp_k,
         "calc_freq": calc_freq,
         "manual_charge": manual_charge,

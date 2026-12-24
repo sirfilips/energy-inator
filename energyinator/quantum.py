@@ -33,6 +33,28 @@ SOLVENT_MAP = {
     "ethanol": "Ethanol"
 }
 
+# DFT integration grid and geometry convergence presets
+DFT_GRID_PRESETS = {
+    "fast": {
+        "dft_radial_points": 50,
+        "dft_spherical_points": 194,
+        "dft_pruning_scheme": "robust",
+        "g_convergence": "gau_loose",
+    },
+    "balanced": {
+        "dft_radial_points": 75,
+        "dft_spherical_points": 302,
+        "dft_pruning_scheme": "robust",
+        "g_convergence": "qchem",
+    },
+    "tight": {
+        "dft_radial_points": 75,
+        "dft_spherical_points": 302,
+        "dft_pruning_scheme": "none",
+        "g_convergence": "gau_tight",
+    },
+}
+
 
 def setup_psi4(
     memory: str = "8 GB",
@@ -176,6 +198,9 @@ def run_psi4_calculation(
     allow_method_fallback: bool = True,
     imag_freq_threshold_cm1: float = -10.0,
     skip_opt: bool = False,
+    dft_grid_preset: str = "balanced",
+    geom_maxiter: int = 50,
+    use_soscf: bool = True,
 ) -> Optional[Dict[str, Any]]:
     """Executes a single Psi4 calculation (geometry optimization, single point, or frequencies).
 
@@ -203,10 +228,22 @@ def run_psi4_calculation(
         mol = psi4.geometry(geom_input)
 
         # Configure reference wavefunction explicitly (Psi4 maps uhf->UKS, rhf->RKS for DFT)
-        psi4.set_options({
+        grid_key = (dft_grid_preset or "balanced").strip().lower()
+        grid_opts = DFT_GRID_PRESETS.get(grid_key, DFT_GRID_PRESETS["balanced"])
+        psi4_opts: Dict[str, Any] = {
             "basis": basis,
             "reference": "uhf" if multiplicity > 1 else "rhf",
-        })
+            "scf_type": "df",
+            "soscf": bool(use_soscf),
+            "maxiter": 100,
+            "geom_maxiter": max(10, int(geom_maxiter)),
+            "dft_radial_points": grid_opts["dft_radial_points"],
+            "dft_spherical_points": grid_opts["dft_spherical_points"],
+            "dft_pruning_scheme": grid_opts["dft_pruning_scheme"],
+        }
+        if not sp_only:
+            psi4_opts["g_convergence"] = grid_opts["g_convergence"]
+        psi4.set_options(psi4_opts)
 
         # Configure solvent if specified
         configure_solvent_pcm(solvent)

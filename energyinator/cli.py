@@ -6,6 +6,7 @@ import logging
 from energyinator.config import CalculationConfig
 from energyinator.conformers import parse_smiles_list
 from energyinator.pipeline import run_pipeline
+from energyinator.resources import default_physical_cores
 
 # Ensure console streams never crash with UnicodeEncodeError on Windows cp1252
 for _stream in (sys.stdout, sys.stderr):
@@ -148,11 +149,48 @@ def parse_args():
         action="store_true",
         help="Compute vibrational frequencies and thermal corrections (Gibbs, ZPVE, Entropy) on the ground state."
     )
+    default_threads = default_physical_cores()
     parser.add_argument(
         "-t", "--threads",
         type=int,
-        default=min(8, os.cpu_count() or 4),
-        help=f"Number of CPU threads for parallel calculations (default: {min(8, os.cpu_count() or 4)})."
+        default=default_threads,
+        help=f"Number of CPU threads for parallel calculations (default: {default_threads}, physical cores)."
+    )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=None,
+        help="Parallel conformer workers (default: auto based on physical cores & RAM; 1 for sequential)."
+    )
+    parser.add_argument(
+        "--grid-preset",
+        type=str,
+        choices=["fast", "balanced", "tight"],
+        default="balanced",
+        help="DFT integration grid and geometry convergence preset (default: balanced)."
+    )
+    parser.add_argument(
+        "--geom-maxiter",
+        type=int,
+        default=50,
+        help="Maximum geometry optimization iterations per conformer (default: 50)."
+    )
+    parser.add_argument(
+        "--sp-method",
+        type=str,
+        default=None,
+        help="Optional high-level DFT method for single-point energy refinement after geometry optimization (Opt // SP)."
+    )
+    parser.add_argument(
+        "--sp-basis",
+        type=str,
+        default=None,
+        help="Basis set for optional single-point energy refinement (Opt // SP)."
+    )
+    parser.add_argument(
+        "--no-checkpoint",
+        action="store_true",
+        help="Disable per-conformer checkpoint/resume inside output_dir/checkpoints."
     )
     parser.add_argument(
         "--memory",
@@ -212,6 +250,8 @@ def print_summary(res):
     print("=" * 65)
     print(f"State: Charge = {res.formal_charge}, Spin Multiplicity = {res.spin_multiplicity}")
     print(f"Level of theory: {res.method.upper()} / {res.basis}")
+    if getattr(res, "opt_method", None) and getattr(res, "opt_basis", None):
+        print(f"Geometry opt level: {res.opt_method.upper()} / {res.opt_basis} (Opt // SP)")
     if res.solvent:
         print(f"Solvation (PCM): {res.solvent.capitalize()}")
     print(f"Force field: {res.force_field.upper()}")
@@ -302,8 +342,14 @@ def main():
             xtb_opt=not args.xtb_sp,
             psi4_memory=args.memory,
             psi4_threads=args.threads,
+            n_workers=args.workers,
             psi4_method=args.method,
             psi4_basis=args.basis,
+            dft_grid_preset=args.grid_preset,
+            geom_maxiter=args.geom_maxiter,
+            sp_refinement_method=args.sp_method,
+            sp_refinement_basis=args.sp_basis,
+            enable_checkpoint=not args.no_checkpoint,
             sp_only=args.sp_only,
             solvent=args.solvent,
             calc_frequencies=args.frequencies,
@@ -390,8 +436,14 @@ def main():
         xtb_top_n=args.xtb_top_n,
         psi4_memory=args.memory,
         psi4_threads=args.threads,
+        n_workers=args.workers,
         psi4_method=args.method,
         psi4_basis=args.basis,
+        dft_grid_preset=args.grid_preset,
+        geom_maxiter=args.geom_maxiter,
+        sp_refinement_method=args.sp_method,
+        sp_refinement_basis=args.sp_basis,
+        enable_checkpoint=not args.no_checkpoint,
         sp_only=args.sp_only,
         solvent=args.solvent,
         calc_frequencies=args.frequencies,

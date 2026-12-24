@@ -7,9 +7,10 @@ Usage:
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
-import os
 import sys
+import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
@@ -23,7 +24,13 @@ from benchmarks.datasets import (
     prepare_conformer_pair,
     verify_conformer_geometry,
 )
-from energyinator.quantum import close_psi4, run_psi4_calculation, setup_psi4
+from energyinator.quantum import close_psi4
+from energyinator.resources import (
+    default_physical_cores,
+    detect_cpu_topology,
+    plan_parallel_execution,
+)
+from energyinator.worker import run_psi4_batch
 from energyinator.xtb import is_xtb_available, run_xtb_calculation
 
 
@@ -148,6 +155,8 @@ def _evaluate_method(
     mmff_e_b: float,
     threads: int,
     memory: str,
+    workers: Optional[int] = None,
+    dft_grid_preset: str = "balanced",
 ) -> Dict[str, Any]:
     """Runs a single (system, method) evaluation and verifies post-opt geometries."""
     t0 = time.time()
@@ -162,38 +171,83 @@ def _evaluate_method(
         elif engine == "xtb":
             if not is_xtb_available():
                 raise FileNotFoundError("xTB executable not found on system.")
-            res_a = run_xtb_calculation(xyz_a_in, method=method_spec.get("xtb_method", "gfn2"), opt=method_spec.get("opt", True), threads=threads)
-            res_b = run_xtb_calculation(xyz_b_in, method=method_spec.get("xtb_method", "gfn2"), opt=method_spec.get("opt", True), threads=threads)
+            xtb_method = method_spec.get("xtb_method", "gfn2")
+            xtb_opt = method_spec.get("opt", True)
+            n_w, t_pw, _ = plan_parallel_execution(
+                n_tasks=2,
+                total_threads=threads,
+                total_memory="2 GB",
+                max_workers=workers,
+                min_mem_per_worker_mb=256,
+                prefer_threads_per_worker=1,
+            )
+            if n_w > 1:
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    fa = pool.submit(run_xtb_calculation, xyz_a_in, method=xtb_method, opt=xtb_opt, threads=t_pw)
+                    fb = pool.submit(run_xtb_calculation, xyz_b_in, method=xtb_method, opt=xtb_opt, threads=t_pw)
+                    res_a, res_b = fa.result(), fb.result()
+            else:
+                res_a = run_xtb_calculation(xyz_a_in, method=xtb_method, opt=xtb_opt, threads=t_pw)
+                res_b = run_xtb_calculation(xyz_b_in, method=xtb_method, opt=xtb_opt, threads=t_pw)
             e_a = float(res_a["energy_kcalmol"])
             e_b = float(res_b["energy_kcalmol"])
             xyz_a = res_a["xyz_optimized"]
             xyz_b = res_b["xyz_optimized"]
 
         elif engine == "psi4":
-            setup_psi4(memory=memory, threads=threads, basis=method_spec["basis"], log_file=None)
-            try:
-                out_a = run_psi4_calculation(
-                    xyz_block=xyz_a_in,
-                    conf_id=0,
-                    charge=0,
-                    multiplicity=1,
-                    method=method_spec["method"],
-                    basis=method_spec["basis"],
-                    sp_only=method_spec.get("sp_only", False),
-                    allow_method_fallback=False,
-                )
-                out_b = run_psi4_calculation(
-                    xyz_block=xyz_b_in,
-                    conf_id=1,
-                    charge=0,
-                    multiplicity=1,
-                    method=method_spec["method"],
-                    basis=method_spec["basis"],
-                    sp_only=method_spec.get("sp_only", False),
-                    allow_method_fallback=False,
-                )
-            finally:
-                close_psi4()
+            n_w, t_pw, mem_pw = plan_parallel_execution(
+                n_tasks=2,
+                total_threads=threads,
+                total_memory=memory,
+                max_workers=workers,
+                min_mem_per_worker_mb=1024,
+                prefer_threads_per_worker=1,
+            )
+            tasks = [
+                {
+                    "index": 0,
+                    "kwargs": {
+                        "xyz_block": xyz_a_in,
+                        "conf_id": 0,
+                        "charge": 0,
+                        "multiplicity": 1,
+                        "method": method_spec["method"],
+                        "basis": method_spec["basis"],
+                        "sp_only": method_spec.get("sp_only", False),
+                        "allow_method_fallback": False,
+                        "dft_grid_preset": dft_grid_preset,
+                    },
+                },
+                {
+                    "index": 1,
+                    "kwargs": {
+                        "xyz_block": xyz_b_in,
+                        "conf_id": 1,
+                        "charge": 0,
+                        "multiplicity": 1,
+                        "method": method_spec["method"],
+                        "basis": method_spec["basis"],
+                        "sp_only": method_spec.get("sp_only", False),
+                        "allow_method_fallback": False,
+                        "dft_grid_preset": dft_grid_preset,
+                    },
+                },
+            ]
+            with tempfile.TemporaryDirectory(prefix=f"acc_psi4_{sys_spec['id']}_") as td_scratch:
+                try:
+                    out_a, out_b = run_psi4_batch(
+                        tasks=tasks,
+                        n_workers=n_w,
+                        threads_per_worker=t_pw,
+                        memory_per_worker=mem_pw,
+                        basis=method_spec["basis"],
+                        base_scratch_dir=td_scratch,
+                        log_dir=None,
+                        setup_in_process=(n_w <= 1),
+                    )
+                finally:
+                    if n_w <= 1:
+                        close_psi4()
             if out_a is None or out_b is None:
                 raise RuntimeError(f"Psi4 failed for {sys_spec['id']} with {method_id}.")
             e_a = float(out_a["energy_kcalmol"])
@@ -320,12 +374,16 @@ def generate_accuracy_latex(df_summary: pd.DataFrame, preset: str) -> str:
 def run_accuracy_benchmark(
     preset: str = "quick",
     output_dir: Optional[str] = None,
-    threads: int = 2,
+    threads: Optional[int] = None,
     memory: str = "4 GB",
+    workers: Optional[int] = None,
+    dft_grid_preset: str = "balanced",
     force: bool = False,
     subset: Optional[List[str]] = None,
 ) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """Executes the resumable accuracy benchmark and writes CSV/JSON/MD/LaTeX outputs."""
+    topo = detect_cpu_topology()
+    eff_threads = int(threads) if threads is not None else topo["recommended_threads"]
     out_path = Path(output_dir or f"benchmarks/results/{preset}")
     ckpt_dir = out_path / "checkpoints" / "accuracy"
     ckpt_dir.mkdir(parents=True, exist_ok=True)
@@ -335,7 +393,10 @@ def run_accuracy_benchmark(
     all_records: List[Dict[str, Any]] = []
 
     print("=" * 72)
-    print(f" ENERGYINATOR ACCURACY BENCHMARK | preset={preset} | {len(systems)} systems x {len(methods)} methods")
+    print(
+        f" ENERGYINATOR ACCURACY BENCHMARK | preset={preset} | {len(systems)} systems x {len(methods)} methods "
+        f"| threads={eff_threads} | grid={dft_grid_preset}"
+    )
     print("=" * 72)
 
     for sys_spec in systems:
@@ -365,8 +426,10 @@ def run_accuracy_benchmark(
                     xyz_b_in=xyz_b_in,
                     mmff_e_a=pair["mmff_energy_a_kcalmol"],
                     mmff_e_b=pair["mmff_energy_b_kcalmol"],
-                    threads=threads,
+                    threads=eff_threads,
                     memory=memory,
+                    workers=workers,
+                    dft_grid_preset=dft_grid_preset,
                 )
                 with open(ckpt_file, "w", encoding="utf-8") as f:
                     json.dump(rec, f, indent=2)
@@ -388,7 +451,20 @@ def run_accuracy_benchmark(
 
     out_path.mkdir(parents=True, exist_ok=True)
     with open(out_path / "accuracy_results.json", "w", encoding="utf-8") as f:
-        json.dump({"preset": preset, "timestamp": timestamp, "summary": df_summary.to_dict(orient="records"), "results": all_records}, f, indent=2)
+        json.dump(
+            {
+                "preset": preset,
+                "timestamp": timestamp,
+                "cpu_topology": topo,
+                "threads": eff_threads,
+                "workers": workers,
+                "grid_preset": dft_grid_preset,
+                "summary": df_summary.to_dict(orient="records"),
+                "results": all_records,
+            },
+            f,
+            indent=2,
+        )
     df_results.to_csv(out_path / "accuracy_results.csv", index=False)
     df_summary.to_csv(out_path / "accuracy_summary.csv", index=False)
     with open(out_path / "accuracy_report.md", "w", encoding="utf-8") as f:
@@ -407,7 +483,9 @@ def main():
     parser = argparse.ArgumentParser(description="Energyinator Extended Conformational Accuracy Benchmark")
     parser.add_argument("--preset", choices=["quick", "standard", "full"], default="quick")
     parser.add_argument("--output-dir", type=str, default=None)
-    parser.add_argument("--threads", type=int, default=min(4, os.cpu_count() or 2))
+    parser.add_argument("--threads", type=int, default=default_physical_cores())
+    parser.add_argument("--workers", type=int, default=None)
+    parser.add_argument("--grid-preset", choices=["fast", "balanced", "tight"], default="balanced")
     parser.add_argument("--memory", type=str, default="4 GB")
     parser.add_argument("--force", action="store_true", help="Re-run even if checkpoint JSON exists.")
     parser.add_argument("--systems", type=str, default=None, help="Comma-separated subset of system IDs.")
@@ -419,6 +497,8 @@ def main():
         output_dir=args.output_dir,
         threads=args.threads,
         memory=args.memory,
+        workers=args.workers,
+        dft_grid_preset=args.grid_preset,
         force=args.force,
         subset=subset,
     )

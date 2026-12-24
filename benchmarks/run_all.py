@@ -7,24 +7,28 @@ Examples:
 """
 
 import argparse
-import os
 import sys
 
 from benchmarks.plot_results import generate_all_figures
 from benchmarks.run_accuracy_benchmark import run_accuracy_benchmark
+from benchmarks.run_scaling_benchmark import run_scaling_benchmark
 from benchmarks.run_speedup_benchmark import run_speedup_benchmark
+from energyinator.resources import default_physical_cores
 
 
 def main():
     parser = argparse.ArgumentParser(description="Energyinator Extended Scientific Benchmark Suite")
     parser.add_argument("--preset", choices=["quick", "standard", "full"], default="quick")
     parser.add_argument("--output-dir", type=str, default=None)
-    parser.add_argument("--threads", type=int, default=min(4, os.cpu_count() or 2))
-    parser.add_argument("--memory", type=str, default="4 GB")
+    parser.add_argument("--threads", type=int, default=default_physical_cores())
+    parser.add_argument("--workers", type=int, default=None)
+    parser.add_argument("--grid-preset", choices=["fast", "balanced", "tight"], default="balanced")
+    parser.add_argument("--memory", type=str, default="8 GB")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--force", action="store_true", help="Ignore existing checkpoints and recompute all jobs.")
     parser.add_argument("--skip-accuracy", action="store_true")
     parser.add_argument("--skip-speedup", action="store_true")
+    parser.add_argument("--skip-scaling", action="store_true")
     parser.add_argument("--skip-plots", action="store_true")
     args = parser.parse_args()
 
@@ -36,6 +40,8 @@ def main():
             output_dir=out_dir,
             threads=args.threads,
             memory=args.memory,
+            workers=args.workers,
+            dft_grid_preset=args.grid_preset,
             force=args.force,
         )
 
@@ -44,6 +50,17 @@ def main():
             preset=args.preset,
             output_dir=out_dir,
             threads=args.threads,
+            memory=args.memory,
+            workers=args.workers,
+            dft_grid_preset=args.grid_preset,
+            seed=args.seed,
+            force=args.force,
+        )
+
+    if not args.skip_scaling:
+        run_scaling_benchmark(
+            preset=args.preset,
+            output_dir=out_dir,
             memory=args.memory,
             seed=args.seed,
             force=args.force,

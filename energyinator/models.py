@@ -124,6 +124,10 @@ class CalculationResult:
     requested_method: Optional[str] = None
     method_fallback_occurred: bool = False
     random_seed: Optional[int] = None
+    opt_method: Optional[str] = None
+    opt_basis: Optional[str] = None
+    n_workers_used: int = 1
+    dft_grid_preset: Optional[str] = None
 
     def to_dict(self) -> dict:
         """Converts the CalculationResult into a JSON-serializable dictionary."""

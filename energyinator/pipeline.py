@@ -1,15 +1,18 @@
+import hashlib
 import os
 import json
 import time
 import logging
 from datetime import datetime
-from typing import List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from tqdm import tqdm
 from rdkit import Chem
 from rdkit.Chem import rdMolDescriptors
 
 from energyinator.config import CalculationConfig
 from energyinator.models import ConformerResult, CalculationResult
+from energyinator.resources import plan_parallel_execution
+from energyinator.worker import run_psi4_batch
 from energyinator.conformers import (
     prepare_molecule,
     generate_conformers_rdkit,
@@ -19,7 +22,7 @@ from energyinator.conformers import (
     embed_single_conformer,
     compute_single_ff_energy
 )
-from energyinator.quantum import setup_psi4, close_psi4, run_psi4_calculation, cleanup_psi4_residual_files
+from energyinator.quantum import close_psi4, cleanup_psi4_residual_files
 from energyinator.analysis import calculate_thermodynamics, calculate_ensemble_observables
 from energyinator.export_chem import (
     generate_orca_input,
@@ -30,6 +33,139 @@ from energyinator.export_chem import (
 from energyinator.io import setup_run_logger, close_run_logger, save_conformer_xyz, export_results_excel
 
 logger = logging.getLogger("energyinator")
+
+
+def _build_checkpoint_key(stage: str, kwargs: Dict[str, Any]) -> Dict[str, Any]:
+    """Builds a deterministic metadata signature for validating a conformer checkpoint."""
+    xyz_text = (kwargs.get("xyz_block") or "").strip()
+    xyz_hash = hashlib.sha256(xyz_text.encode("utf-8")).hexdigest()[:16]
+    return {
+        "stage": stage,
+        "conf_id": int(kwargs.get("conf_id", 0)),
+        "charge": int(kwargs.get("charge", 0)),
+        "multiplicity": int(kwargs.get("multiplicity", 1)),
+        "method": str(kwargs.get("method", "")).lower().strip(),
+        "basis": str(kwargs.get("basis", "")).strip(),
+        "sp_only": bool(kwargs.get("sp_only", False)),
+        "calc_frequencies": bool(kwargs.get("calc_frequencies", False)),
+        "skip_opt": bool(kwargs.get("skip_opt", False)),
+        "solvent": (kwargs.get("solvent") or "").lower().strip(),
+        "dft_grid_preset": str(kwargs.get("dft_grid_preset", "balanced")).lower().strip(),
+        "geom_maxiter": int(kwargs.get("geom_maxiter", 50)),
+        "temperature_k": round(float(kwargs.get("temperature_k", 298.15)), 4),
+        "xyz_hash": xyz_hash,
+    }
+
+
+def _load_or_run_dft_stage(
+    stage: str,
+    task_kwargs_list: List[Dict[str, Any]],
+    output_dir: str,
+    config: CalculationConfig,
+    basis_for_setup: str,
+    progress_label: str = "DFT",
+    desc: str = "Psi4 Quantum",
+) -> Tuple[List[Optional[Dict[str, Any]]], int]:
+    """Executes a DFT stage with optional per-conformer checkpointing and multi-worker parallelism.
+
+    Returns (results_ordered_by_input, workers_used).
+    """
+    n_total = len(task_kwargs_list)
+    if n_total == 0:
+        return [], 1
+
+    results: List[Optional[Dict[str, Any]]] = [None] * n_total
+    ckpt_dir = os.path.join(output_dir, "checkpoints")
+    if config.enable_checkpoint:
+        os.makedirs(ckpt_dir, exist_ok=True)
+
+    pending_tasks: List[Dict[str, Any]] = []
+    ckpt_meta_by_idx: Dict[int, Tuple[str, Dict[str, Any]]] = {}
+    done_count = 0
+
+    for idx, kwargs in enumerate(task_kwargs_list):
+        conf_id = int(kwargs.get("conf_id", idx))
+        ckpt_key = _build_checkpoint_key(stage, kwargs)
+        ckpt_path = os.path.join(ckpt_dir, f"{stage}_{conf_id}.json")
+        ckpt_meta_by_idx[idx] = (ckpt_path, ckpt_key)
+
+        loaded = None
+        if config.enable_checkpoint and os.path.isfile(ckpt_path):
+            try:
+                with open(ckpt_path, "r", encoding="utf-8") as f:
+                    payload = json.load(f)
+                if payload.get("key") == ckpt_key and isinstance(payload.get("result"), dict):
+                    loaded = payload["result"]
+            except Exception as ck_err:
+                logger.debug(f"Ignoring unreadable checkpoint {ckpt_path}: {ck_err}")
+
+        if loaded is not None:
+            results[idx] = loaded
+            done_count += 1
+            logger.info(
+                f"{progress_label} progress: [{done_count}/{n_total}] "
+                f"Conformer {conf_id} loaded from checkpoint."
+            )
+        else:
+            pending_tasks.append({"index": idx, "kwargs": kwargs})
+
+    if not pending_tasks:
+        return results, 1
+
+    n_workers, threads_per_worker, mem_per_worker = plan_parallel_execution(
+        n_tasks=len(pending_tasks),
+        total_threads=config.psi4_threads,
+        total_memory=config.psi4_memory,
+        max_workers=config.n_workers,
+        min_mem_per_worker_mb=1024,
+        prefer_threads_per_worker=1,
+    )
+
+    mode_lbl = "Parallel" if n_workers > 1 else "Sequential"
+    logger.info(
+        f"{mode_lbl} Psi4 execution ({stage}): {n_workers} worker(s) × "
+        f"{threads_per_worker} thread(s) × {mem_per_worker} each "
+        f"({len(pending_tasks)} pending / {n_total} total)..."
+    )
+
+    scratch_dir = os.path.join(output_dir, "scratch")
+    pbar = tqdm(total=len(pending_tasks), desc=desc, unit="conf")
+    completed_counter = [done_count]
+
+    def _on_complete(task_idx: int, res_dict: Optional[Dict[str, Any]]) -> None:
+        results[task_idx] = res_dict
+        completed_counter[0] += 1
+        pbar.update(1)
+        conf_id = task_kwargs_list[task_idx].get("conf_id", task_idx)
+        status_txt = "done" if res_dict is not None else "failed"
+        logger.info(
+            f"{progress_label} progress: [{completed_counter[0]}/{n_total}] "
+            f"Conformer {conf_id} ({status_txt})."
+        )
+        if config.enable_checkpoint and res_dict is not None:
+            ckpt_path, ckpt_key = ckpt_meta_by_idx[task_idx]
+            try:
+                with open(ckpt_path, "w", encoding="utf-8") as f:
+                    json.dump({"key": ckpt_key, "result": res_dict}, f, indent=2)
+            except Exception as w_err:
+                logger.debug(f"Could not write checkpoint {ckpt_path}: {w_err}")
+
+    try:
+        run_psi4_batch(
+            tasks=pending_tasks,
+            n_workers=n_workers,
+            threads_per_worker=threads_per_worker,
+            memory_per_worker=mem_per_worker,
+            basis=basis_for_setup,
+            base_scratch_dir=scratch_dir,
+            log_dir=output_dir,
+            on_complete=_on_complete,
+            setup_in_process=(n_workers <= 1),
+        )
+    finally:
+        pbar.close()
+
+    return results, n_workers
 
 
 def _export_fair_and_json(
@@ -183,7 +319,8 @@ def _run_search_pipeline(config: CalculationConfig) -> CalculationResult:
                     solvent=config.solvent,
                     energy_window_kcalmol=config.xtb_energy_window,
                     top_n=config.xtb_top_n or config.top_n,
-                    threads=config.psi4_threads
+                    threads=config.psi4_threads,
+                    n_workers=config.n_workers,
                 )
                 if xtb_refined:
                     xtb_used = True
@@ -205,55 +342,61 @@ def _run_search_pipeline(config: CalculationConfig) -> CalculationResult:
                     )
                 )
 
-        # 6. Setup Psi4
-        scratch_dir = os.path.join(output_dir, "scratch")
-        setup_psi4(
-            memory=config.psi4_memory,
-            threads=config.psi4_threads,
-            basis=config.psi4_basis,
-            log_file=os.path.join(output_dir, "psi4_output.dat"),
-            scratch_dir=scratch_dir
-        )
-
-        # 7. Quantum calculations
+        # 6 & 7. Quantum calculations (checkpointed, auto-parallel across conformers)
         smiles_clean = Chem.MolToSmiles(Chem.RemoveHs(mol))
         calc_type_desc = "Single-Point" if config.sp_only else "Optimization"
         logger.info(
             f"Starting Psi4 quantum calculations ({calc_type_desc}) on {len(confs_for_dft)} conformers "
-            f"[Method: {config.psi4_method}, Basis: {config.psi4_basis}]..."
+            f"[Method: {config.psi4_method}, Basis: {config.psi4_basis}, Grid: {config.dft_grid_preset}]..."
         )
 
+        dft_tasks = [
+            {
+                "xyz_block": c_in.xyz_optimized or c_in.xyz_initial,
+                "conf_id": c_in.conf_id,
+                "charge": charge,
+                "multiplicity": multiplicity,
+                "method": config.psi4_method,
+                "basis": config.psi4_basis,
+                "sp_only": config.sp_only,
+                "solvent": config.solvent,
+                "calc_frequencies": False,
+                "smiles_label": smiles_clean,
+                "temperature_k": config.temperature_k,
+                "allow_method_fallback": config.allow_method_fallback,
+                "dft_grid_preset": config.dft_grid_preset,
+                "geom_maxiter": config.geom_maxiter,
+            }
+            for c_in in confs_for_dft
+        ]
+
+        dft_outs, workers_used = _load_or_run_dft_stage(
+            stage="opt" if not config.sp_only else "sp",
+            task_kwargs_list=dft_tasks,
+            output_dir=output_dir,
+            config=config,
+            basis_for_setup=config.psi4_basis,
+            progress_label="DFT",
+            desc="Psi4 Quantum",
+        )
+        max_workers_used = workers_used
+
         conformer_results = []
+        opt_method_used = config.psi4_method
         effective_method_used = config.psi4_method
+        effective_basis_used = config.psi4_basis
+        opt_basis_used: Optional[str] = None
+        opt_method_record: Optional[str] = None
         method_fallback_occurred = False
-        total_selected = len(confs_for_dft)
 
-        for idx, c_in in enumerate(tqdm(confs_for_dft, desc="Psi4 Quantum", unit="conf"), 1):
-            conf_id = c_in.conf_id
-            logger.info(f"DFT progress: [{idx}/{total_selected}] Conformer {conf_id} ({idx}/{total_selected})...")
-            xyz_block = c_in.xyz_optimized or c_in.xyz_initial
-
-            calc_out = run_psi4_calculation(
-                xyz_block=xyz_block,
-                conf_id=conf_id,
-                charge=charge,
-                multiplicity=multiplicity,
-                method=config.psi4_method,
-                basis=config.psi4_basis,
-                sp_only=config.sp_only,
-                solvent=config.solvent,
-                calc_frequencies=False,
-                smiles_label=smiles_clean,
-                temperature_k=config.temperature_k,
-                allow_method_fallback=config.allow_method_fallback,
-            )
-
+        for c_in, calc_out in zip(confs_for_dft, dft_outs):
             if calc_out is not None:
-                effective_method_used = calc_out.get("method_used", config.psi4_method)
+                opt_method_used = calc_out.get("method_used", config.psi4_method)
+                effective_method_used = opt_method_used
                 if calc_out.get("method_fallback_occurred"):
                     method_fallback_occurred = True
                 c_res = ConformerResult(
-                    conf_id=conf_id,
+                    conf_id=c_in.conf_id,
                     ff_energy=c_in.ff_energy,
                     delta_ff_kcalmol=c_in.delta_ff_kcalmol,
                     xtb_energy_hartree=c_in.xtb_energy_hartree,
@@ -287,31 +430,123 @@ def _run_search_pipeline(config: CalculationConfig) -> CalculationResult:
         else:
             unique_confs = conformer_results
 
+        # 8.5 Optional Single-Point Refinement (Opt // SP composite workflow)
+        opt_energies_by_cid: Dict[int, float] = {
+            c.conf_id: c.dft_energy_hartree for c in unique_confs if c.dft_energy_hartree is not None
+        }
+        sp_refinement_active = bool(
+            config.sp_refinement_method
+            and config.sp_refinement_basis
+            and not config.sp_only
+        )
+        if sp_refinement_active:
+            sp_grid = "tight" if config.dft_grid_preset == "tight" else "balanced"
+            logger.info(
+                f"Single-Point refinement (Opt // SP): evaluating {len(unique_confs)} unique conformer(s) "
+                f"at {config.sp_refinement_method.upper()}/{config.sp_refinement_basis} (grid: {sp_grid})..."
+            )
+            sp_tasks = [
+                {
+                    "xyz_block": c.xyz_optimized or c.xyz_initial,
+                    "conf_id": c.conf_id,
+                    "charge": charge,
+                    "multiplicity": multiplicity,
+                    "method": config.sp_refinement_method,
+                    "basis": config.sp_refinement_basis,
+                    "sp_only": True,
+                    "solvent": config.solvent,
+                    "calc_frequencies": False,
+                    "smiles_label": f"{smiles_clean}_sp",
+                    "temperature_k": config.temperature_k,
+                    "allow_method_fallback": config.allow_method_fallback,
+                    "dft_grid_preset": sp_grid,
+                    "geom_maxiter": config.geom_maxiter,
+                }
+                for c in unique_confs
+            ]
+            sp_outs, sp_workers = _load_or_run_dft_stage(
+                stage="sp_refine",
+                task_kwargs_list=sp_tasks,
+                output_dir=output_dir,
+                config=config,
+                basis_for_setup=config.sp_refinement_basis,
+                progress_label="SP Refinement",
+                desc="Psi4 SP Refine",
+            )
+            max_workers_used = max(max_workers_used, sp_workers)
+            refined_any = False
+            for c, sp_out in zip(unique_confs, sp_outs):
+                if sp_out is not None:
+                    refined_any = True
+                    effective_method_used = sp_out.get("method_used", config.sp_refinement_method)
+                    if sp_out.get("method_fallback_occurred"):
+                        method_fallback_occurred = True
+                    c.dft_energy_hartree = sp_out["energy_hartree"]
+                    c.dft_energy_kcalmol = sp_out["energy_kcalmol"]
+                    c.dft_energy_ev = sp_out["energy_ev"]
+                    c.dipole_debye = sp_out.get("dipole_debye", c.dipole_debye)
+                    if sp_out.get("homo_ev") is not None:
+                        c.homo_ev = sp_out.get("homo_ev")
+                    if sp_out.get("lumo_ev") is not None:
+                        c.lumo_ev = sp_out.get("lumo_ev")
+                    if sp_out.get("gap_ev") is not None:
+                        c.gap_ev = sp_out.get("gap_ev")
+            if refined_any:
+                opt_method_record = opt_method_used
+                opt_basis_used = config.psi4_basis
+                effective_basis_used = config.sp_refinement_basis
+            else:
+                sp_refinement_active = False
+                logger.warning("Single-Point refinement failed on all conformers; retaining optimization energies.")
+
         # 9. Optional Vibrational Frequencies & Gibbs free energy on top conformers
         if config.calc_frequencies and not config.sp_only:
             n_freq = min(max(1, config.freq_top_n), len(unique_confs))
             logger.info(f"Calculating vibrational frequencies and thermal corrections for top {n_freq} conformer(s)...")
-            for i in range(n_freq):
-                c = unique_confs[i]
-                freq_out = run_psi4_calculation(
-                    xyz_block=c.xyz_optimized,
-                    conf_id=c.conf_id,
-                    charge=charge,
-                    multiplicity=multiplicity,
-                    method=effective_method_used,
-                    basis=config.psi4_basis,
-                    sp_only=False,
-                    solvent=config.solvent,
-                    calc_frequencies=True,
-                    smiles_label=f"{smiles_clean}_freq",
-                    temperature_k=config.temperature_k,
-                    allow_method_fallback=config.allow_method_fallback,
-                    skip_opt=True,
-                )
+            freq_tasks = [
+                {
+                    "xyz_block": unique_confs[i].xyz_optimized,
+                    "conf_id": unique_confs[i].conf_id,
+                    "charge": charge,
+                    "multiplicity": multiplicity,
+                    "method": opt_method_used,
+                    "basis": config.psi4_basis,
+                    "sp_only": False,
+                    "solvent": config.solvent,
+                    "calc_frequencies": True,
+                    "smiles_label": f"{smiles_clean}_freq",
+                    "temperature_k": config.temperature_k,
+                    "allow_method_fallback": config.allow_method_fallback,
+                    "skip_opt": True,
+                    "dft_grid_preset": config.dft_grid_preset,
+                    "geom_maxiter": config.geom_maxiter,
+                }
+                for i in range(n_freq)
+            ]
+            freq_outs, freq_workers = _load_or_run_dft_stage(
+                stage="freq",
+                task_kwargs_list=freq_tasks,
+                output_dir=output_dir,
+                config=config,
+                basis_for_setup=config.psi4_basis,
+                progress_label="Frequencies",
+                desc="Psi4 Freq",
+            )
+            max_workers_used = max(max_workers_used, freq_workers)
+            for i, freq_out in enumerate(freq_outs):
                 if freq_out:
-                    c.gibbs_hartree = freq_out.get("gibbs_hartree")
+                    c = unique_confs[i]
+                    raw_gibbs = freq_out.get("gibbs_hartree")
+                    raw_enthalpy = freq_out.get("enthalpy_hartree")
+                    e_opt = opt_energies_by_cid.get(c.conf_id)
+                    if sp_refinement_active and e_opt is not None and c.dft_energy_hartree is not None:
+                        shift = c.dft_energy_hartree - e_opt
+                        c.gibbs_hartree = (raw_gibbs + shift) if raw_gibbs is not None else None
+                        c.enthalpy_hartree = (raw_enthalpy + shift) if raw_enthalpy is not None else None
+                    else:
+                        c.gibbs_hartree = raw_gibbs
+                        c.enthalpy_hartree = raw_enthalpy
                     c.zpve_hartree = freq_out.get("zpve_hartree")
-                    c.enthalpy_hartree = freq_out.get("enthalpy_hartree")
                     c.entropy_cal_mol_k = freq_out.get("entropy_cal_mol_k")
                     c.n_imaginary_freqs = freq_out.get("n_imaginary_freqs")
                     c.lowest_freq_cm1 = freq_out.get("lowest_freq_cm1")
@@ -349,7 +584,7 @@ def _run_search_pipeline(config: CalculationConfig) -> CalculationResult:
             formal_charge=charge,
             spin_multiplicity=multiplicity,
             method=effective_method_used,
-            basis=config.psi4_basis,
+            basis=effective_basis_used,
             force_field=effective_ff,
             solvent=config.solvent,
             used_xtb=xtb_used,
@@ -385,6 +620,10 @@ def _run_search_pipeline(config: CalculationConfig) -> CalculationResult:
             requested_method=config.psi4_method,
             method_fallback_occurred=method_fallback_occurred,
             random_seed=config.random_seed,
+            opt_method=opt_method_record,
+            opt_basis=opt_basis_used,
+            n_workers_used=max_workers_used,
+            dft_grid_preset=config.dft_grid_preset,
         )
 
         # 12b & 13. FAIR Interoperability Exports & Structured JSON
@@ -503,32 +742,32 @@ def run_direct_energy_pipeline(config: CalculationConfig) -> CalculationResult:
         xtb_used = False
         xtb_method_used = None
         if config.use_xtb:
-            from energyinator.xtb import is_xtb_available, run_xtb_calculation
+            from energyinator.xtb import is_xtb_available, run_xtb_batch
             if is_xtb_available():
                 logger.info("=" * 65)
                 logger.info(f"  INTERMEDIATE TIER: Semiempirical GFN-xTB Refinement ({config.xtb_method.upper()})")
                 logger.info("=" * 65)
+                batch_xtb = run_xtb_batch(
+                    conformers=prepared_confs,
+                    method=config.xtb_method,
+                    opt=config.xtb_opt,
+                    solvent=config.solvent,
+                    threads=config.psi4_threads,
+                    n_workers=config.n_workers,
+                    per_conformer_state=True,
+                )
                 xtb_success_any = False
-                for c in prepared_confs:
-                    try:
-                        xtb_out = run_xtb_calculation(
-                            xyz_str=c.xyz_optimized or c.xyz_initial,
-                            method=config.xtb_method,
-                            opt=config.xtb_opt,
-                            charge=c.formal_charge or 0,
-                            multiplicity=c.spin_multiplicity or 1,
-                            solvent=config.solvent,
-                            threads=config.psi4_threads
-                        )
-                        c.xtb_energy_hartree = xtb_out["energy_hartree"]
-                        c.xtb_energy_kcalmol = xtb_out["energy_kcalmol"]
-                        c.xtb_gap_ev = xtb_out.get("gap_ev")
-                        c.xtb_dipole_debye = xtb_out.get("dipole_debye")
-                        if config.xtb_opt and xtb_out.get("converged"):
-                            c.xyz_optimized = xtb_out["xyz_optimized"]
-                        xtb_success_any = True
-                    except Exception as e_xtb:
-                        logger.warning(f"GFN-xTB failed for {c.display_name}: {e_xtb}. Keeping previous geometry.")
+                for idx_c, xtb_out in batch_xtb:
+                    if xtb_out is None:
+                        continue
+                    c = prepared_confs[idx_c]
+                    c.xtb_energy_hartree = xtb_out["energy_hartree"]
+                    c.xtb_energy_kcalmol = xtb_out["energy_kcalmol"]
+                    c.xtb_gap_ev = xtb_out.get("gap_ev")
+                    c.xtb_dipole_debye = xtb_out.get("dipole_debye")
+                    if config.xtb_opt and xtb_out.get("converged"):
+                        c.xyz_optimized = xtb_out["xyz_optimized"]
+                    xtb_success_any = True
                 if xtb_success_any:
                     xtb_used = True
                     xtb_method_used = config.xtb_method.upper()
@@ -542,51 +781,57 @@ def run_direct_energy_pipeline(config: CalculationConfig) -> CalculationResult:
             else:
                 logger.warning("xTB requested but executable not found on system. Proceeding directly with Psi4.")
 
-        # 3. Setup Psi4
-        scratch_dir = os.path.join(output_dir, "scratch")
-        setup_psi4(
-            memory=config.psi4_memory,
-            threads=config.psi4_threads,
-            basis=config.psi4_basis,
-            log_file=os.path.join(output_dir, "psi4_output.dat"),
-            scratch_dir=scratch_dir
-        )
-
-        # 4. Quantum calculations on every specified structure (no deduplication/discarding)
+        # 3 & 4. Quantum calculations on every specified structure (checkpointed, auto-parallel)
         calc_type_desc = "Single-Point" if config.sp_only else "Optimization"
         logger.info(
             f"Starting Psi4 quantum calculations ({calc_type_desc}) on {len(prepared_confs)} conformer(s) "
-            f"[Method: {config.psi4_method}, Basis: {config.psi4_basis}]..."
+            f"[Method: {config.psi4_method}, Basis: {config.psi4_basis}, Grid: {config.dft_grid_preset}]..."
         )
 
-        conformer_results: List[ConformerResult] = []
-        effective_method_used = config.psi4_method
-        method_fallback_occurred = False
-        total_targets = len(prepared_confs)
         run_freqs_inline = bool(config.calc_frequencies and not config.sp_only)
+        direct_tasks = [
+            {
+                "xyz_block": c_in.xyz_optimized or c_in.xyz_initial,
+                "conf_id": c_in.conf_id,
+                "charge": c_in.formal_charge if c_in.formal_charge is not None else 0,
+                "multiplicity": c_in.spin_multiplicity if c_in.spin_multiplicity is not None else 1,
+                "method": config.psi4_method,
+                "basis": config.psi4_basis,
+                "sp_only": config.sp_only,
+                "solvent": config.solvent,
+                "calc_frequencies": run_freqs_inline,
+                "smiles_label": c_in.display_name or (c_in.smiles or raw_smiles[0]),
+                "temperature_k": config.temperature_k,
+                "allow_method_fallback": config.allow_method_fallback,
+                "dft_grid_preset": config.dft_grid_preset,
+                "geom_maxiter": config.geom_maxiter,
+            }
+            for c_in in prepared_confs
+        ]
 
-        for idx, c_in in enumerate(tqdm(prepared_confs, desc="Psi4 Direct", unit="conf"), 1):
-            logger.info(f"DFT progress: [{idx}/{total_targets}] {c_in.display_name} ({idx}/{total_targets})...")
-            xyz_block = c_in.xyz_optimized or c_in.xyz_initial
-            smi_label = c_in.smiles or raw_smiles[0]
+        direct_outs, workers_used = _load_or_run_dft_stage(
+            stage="direct_opt" if not config.sp_only else "direct_sp",
+            task_kwargs_list=direct_tasks,
+            output_dir=output_dir,
+            config=config,
+            basis_for_setup=config.psi4_basis,
+            progress_label="DFT",
+            desc="Psi4 Direct",
+        )
+        max_workers_used = workers_used
 
-            calc_out = run_psi4_calculation(
-                xyz_block=xyz_block,
-                conf_id=c_in.conf_id,
-                charge=c_in.formal_charge if c_in.formal_charge is not None else 0,
-                multiplicity=c_in.spin_multiplicity if c_in.spin_multiplicity is not None else 1,
-                method=config.psi4_method,
-                basis=config.psi4_basis,
-                sp_only=config.sp_only,
-                solvent=config.solvent,
-                calc_frequencies=run_freqs_inline,
-                smiles_label=c_in.display_name or smi_label,
-                temperature_k=config.temperature_k,
-                allow_method_fallback=config.allow_method_fallback,
-            )
+        conformer_results: List[ConformerResult] = []
+        opt_method_used = config.psi4_method
+        effective_method_used = config.psi4_method
+        effective_basis_used = config.psi4_basis
+        opt_method_record: Optional[str] = None
+        opt_basis_used: Optional[str] = None
+        method_fallback_occurred = False
 
+        for c_in, calc_out in zip(prepared_confs, direct_outs):
             if calc_out is not None:
-                effective_method_used = calc_out.get("method_used", config.psi4_method)
+                opt_method_used = calc_out.get("method_used", config.psi4_method)
+                effective_method_used = opt_method_used
                 if calc_out.get("method_fallback_occurred"):
                     method_fallback_occurred = True
                 c_res = ConformerResult(
@@ -625,6 +870,72 @@ def run_direct_energy_pipeline(config: CalculationConfig) -> CalculationResult:
 
         if not conformer_results:
             raise RuntimeError("None of the specified conformers were calculated successfully with Psi4.")
+
+        # 4.5 Optional Single-Point Refinement (Opt // SP) in direct mode
+        if config.sp_refinement_method and config.sp_refinement_basis and not config.sp_only:
+            sp_grid = "tight" if config.dft_grid_preset == "tight" else "balanced"
+            logger.info(
+                f"Direct Single-Point refinement (Opt // SP): evaluating {len(conformer_results)} conformer(s) "
+                f"at {config.sp_refinement_method.upper()}/{config.sp_refinement_basis} (grid: {sp_grid})..."
+            )
+            sp_tasks = [
+                {
+                    "xyz_block": c.xyz_optimized or c.xyz_initial,
+                    "conf_id": c.conf_id,
+                    "charge": c.formal_charge if c.formal_charge is not None else 0,
+                    "multiplicity": c.spin_multiplicity if c.spin_multiplicity is not None else 1,
+                    "method": config.sp_refinement_method,
+                    "basis": config.sp_refinement_basis,
+                    "sp_only": True,
+                    "solvent": config.solvent,
+                    "calc_frequencies": False,
+                    "smiles_label": f"{c.display_name}_sp",
+                    "temperature_k": config.temperature_k,
+                    "allow_method_fallback": config.allow_method_fallback,
+                    "dft_grid_preset": sp_grid,
+                    "geom_maxiter": config.geom_maxiter,
+                }
+                for c in conformer_results
+            ]
+            sp_outs, sp_workers = _load_or_run_dft_stage(
+                stage="direct_sp_refine",
+                task_kwargs_list=sp_tasks,
+                output_dir=output_dir,
+                config=config,
+                basis_for_setup=config.sp_refinement_basis,
+                progress_label="SP Refinement",
+                desc="Psi4 SP Refine",
+            )
+            max_workers_used = max(max_workers_used, sp_workers)
+            refined_any = False
+            for c, sp_out in zip(conformer_results, sp_outs):
+                if sp_out is not None:
+                    refined_any = True
+                    effective_method_used = sp_out.get("method_used", config.sp_refinement_method)
+                    if sp_out.get("method_fallback_occurred"):
+                        method_fallback_occurred = True
+                    old_e = c.dft_energy_hartree
+                    new_e = sp_out["energy_hartree"]
+                    if old_e is not None and new_e is not None:
+                        shift = new_e - old_e
+                        if c.gibbs_hartree is not None:
+                            c.gibbs_hartree += shift
+                        if c.enthalpy_hartree is not None:
+                            c.enthalpy_hartree += shift
+                    c.dft_energy_hartree = new_e
+                    c.dft_energy_kcalmol = sp_out["energy_kcalmol"]
+                    c.dft_energy_ev = sp_out["energy_ev"]
+                    c.dipole_debye = sp_out.get("dipole_debye", c.dipole_debye)
+                    if sp_out.get("homo_ev") is not None:
+                        c.homo_ev = sp_out.get("homo_ev")
+                    if sp_out.get("lumo_ev") is not None:
+                        c.lumo_ev = sp_out.get("lumo_ev")
+                    if sp_out.get("gap_ev") is not None:
+                        c.gap_ev = sp_out.get("gap_ev")
+            if refined_any:
+                opt_method_record = opt_method_used
+                opt_basis_used = config.psi4_basis
+                effective_basis_used = config.sp_refinement_basis
 
         # Re-evaluate is_isomeric_set on successfully calculated conformers
         calc_sigs = []
@@ -676,7 +987,7 @@ def run_direct_energy_pipeline(config: CalculationConfig) -> CalculationResult:
             formal_charge=rep_charge,
             spin_multiplicity=rep_mult,
             method=effective_method_used,
-            basis=config.psi4_basis,
+            basis=effective_basis_used,
             force_field=effective_ff,
             solvent=config.solvent,
             used_xtb=xtb_used,
@@ -712,6 +1023,10 @@ def run_direct_energy_pipeline(config: CalculationConfig) -> CalculationResult:
             requested_method=config.psi4_method,
             method_fallback_occurred=method_fallback_occurred,
             random_seed=config.random_seed,
+            opt_method=opt_method_record,
+            opt_basis=opt_basis_used,
+            n_workers_used=max_workers_used,
+            dft_grid_preset=config.dft_grid_preset,
         )
 
         _export_fair_and_json(

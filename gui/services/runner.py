@@ -95,6 +95,15 @@ def run_calculation_job(cfg: Dict[str, Any]):
                 cmd.extend(["--xtb-window", str(cfg["xtb_window"])])
             if cfg.get("xtb_top_n"):
                 cmd.extend(["--xtb-top-n", str(int(cfg["xtb_top_n"]))])
+    if cfg.get("n_workers") is not None:
+        cmd.extend(["--workers", str(int(cfg["n_workers"]))])
+    if cfg.get("grid_preset"):
+        cmd.extend(["--grid-preset", str(cfg["grid_preset"])])
+    if cfg.get("use_sp_refinement") and not cfg.get("sp_only"):
+        if cfg.get("sp_method"):
+            cmd.extend(["--sp-method", str(cfg["sp_method"])])
+        if cfg.get("sp_basis"):
+            cmd.extend(["--sp-basis", str(cfg["sp_basis"])])
     if cfg["sp_only"]:
         cmd.append("--sp-only")
     if cfg["solvent_val"]:

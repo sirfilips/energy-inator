@@ -1,5 +1,7 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import List, Optional
+
+from energyinator.resources import default_physical_cores
 
 
 @dataclass
@@ -25,9 +27,15 @@ class CalculationConfig:
 
     # Psi4 quantum calculation settings
     psi4_memory: str = "8 GB"
-    psi4_threads: int = 8
+    psi4_threads: int = field(default_factory=default_physical_cores)
+    n_workers: Optional[int] = None  # None = auto multi-conformer scheduling; 1 = sequential in-process
     psi4_method: str = "b3lyp"  # Default aligned across API, CLI, GUI, and benchmark
     psi4_basis: str = "6-31G(d)"
+    dft_grid_preset: str = "balanced"  # "fast", "balanced", or "tight"
+    geom_maxiter: int = 50  # Max geometry optimization iterations per conformer
+    sp_refinement_method: Optional[str] = None  # Optional high-level SP refinement method (Opt // SP)
+    sp_refinement_basis: Optional[str] = None  # Optional high-level SP refinement basis set
+    enable_checkpoint: bool = True  # Per-conformer checkpoint/resume inside output_dir/checkpoints
     sp_only: bool = False  # Single Point only (faster) vs full geometry optimization
     solvent: Optional[str] = None  # Implicit solvent (PCM): None / "gas", "water", "chloroform", "dmso", etc.
     calc_frequencies: bool = False  # Compute vibrational frequencies and Gibbs free energy (G)

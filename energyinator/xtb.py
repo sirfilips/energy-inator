@@ -6,6 +6,7 @@ Enables the hierarchical 3-tier workflow:
     RDKit (ETKDGv3) -> Force Field (MMFF94) -> GFN2-xTB -> Ab Initio DFT (Psi4)
 """
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import os
 import sys
 import shutil
@@ -13,10 +14,11 @@ import logging
 import tempfile
 import subprocess
 import re
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Tuple
 
 from energyinator.constants import HARTREE_TO_KCALMOL
 from energyinator.models import ConformerResult
+from energyinator.resources import plan_parallel_execution
 
 logger = logging.getLogger("energyinator")
 
@@ -229,6 +231,87 @@ def run_xtb_calculation(
         }
 
 
+def run_xtb_batch(
+    conformers: List[ConformerResult],
+    method: str = "gfn2",
+    opt: bool = True,
+    charge: int = 0,
+    multiplicity: int = 1,
+    solvent: Optional[str] = None,
+    threads: int = 4,
+    n_workers: Optional[int] = None,
+    per_conformer_state: bool = False,
+) -> List[Tuple[int, Optional[Dict[str, Any]]]]:
+    """Executes GFN-xTB calculations across multiple conformers in parallel.
+
+    Each conformer spawns an isolated `xtb` OS subprocess in its own TemporaryDirectory
+    with explicit OMP/MKL thread caps, so ThreadPoolExecutor provides safe multi-conformer
+    parallelism with minimal overhead.
+
+    Returns a list of (list_index, result_dict_or_None) ordered by list_index.
+    """
+    if not conformers:
+        return []
+
+    planned_workers, threads_per_worker, _ = plan_parallel_execution(
+        n_tasks=len(conformers),
+        total_threads=threads,
+        total_memory="4 GB",
+        max_workers=n_workers,
+        min_mem_per_worker_mb=256,
+        prefer_threads_per_worker=1,
+    )
+
+    if planned_workers > 1:
+        logger.info(
+            "Running %s across %d parallel workers × %d thread(s) each (%d conformers)...",
+            method.upper(),
+            planned_workers,
+            threads_per_worker,
+            len(conformers),
+        )
+    else:
+        logger.info(
+            "Running %s sequentially with %d thread(s) (%d conformers)...",
+            method.upper(),
+            threads_per_worker,
+            len(conformers),
+        )
+
+    def _run_one(idx: int, conf: ConformerResult) -> Tuple[int, Optional[Dict[str, Any]]]:
+        xyz_input = conf.xyz_optimized or conf.xyz_initial
+        if not xyz_input:
+            return idx, None
+        eff_charge = (conf.formal_charge if conf.formal_charge is not None else charge) if per_conformer_state else charge
+        eff_mult = (conf.spin_multiplicity if conf.spin_multiplicity is not None else multiplicity) if per_conformer_state else multiplicity
+        try:
+            res = run_xtb_calculation(
+                xyz_str=xyz_input,
+                method=method,
+                opt=opt,
+                charge=eff_charge,
+                multiplicity=eff_mult,
+                solvent=solvent,
+                threads=threads_per_worker,
+            )
+            return idx, res
+        except Exception as e:
+            logger.warning("Conformer %s failed in GFN-xTB: %s", conf.display_name, e)
+            return idx, None
+
+    if planned_workers <= 1 or len(conformers) <= 1:
+        return [_run_one(i, c) for i, c in enumerate(conformers)]
+
+    results: List[Optional[Dict[str, Any]]] = [None] * len(conformers)
+    with ThreadPoolExecutor(max_workers=planned_workers) as executor:
+        futures = [executor.submit(_run_one, i, c) for i, c in enumerate(conformers)]
+        for fut in as_completed(futures):
+            idx, res = fut.result()
+            results[idx] = res
+
+    return [(i, results[i]) for i in range(len(conformers))]
+
+
 def refine_conformers_with_xtb(
     conformers: List[ConformerResult],
     method: str = "gfn2",
@@ -238,52 +321,52 @@ def refine_conformers_with_xtb(
     solvent: Optional[str] = None,
     energy_window_kcalmol: Optional[float] = 6.0,
     top_n: Optional[int] = None,
-    threads: int = 2
+    threads: int = 2,
+    n_workers: Optional[int] = None,
 ) -> List[ConformerResult]:
     """Refines and re-ranks conformers using GFN-xTB semiempirical calculations."""
     if not conformers:
         return []
 
     logger.info("Starting semiempirical GFN-xTB refinement on %d conformers...", len(conformers))
+    batch_results = run_xtb_batch(
+        conformers=conformers,
+        method=method,
+        opt=opt,
+        charge=charge,
+        multiplicity=multiplicity,
+        solvent=solvent,
+        threads=threads,
+        n_workers=n_workers,
+    )
+
     refined: List[ConformerResult] = []
-
-    for c in conformers:
-        xyz_input = c.xyz_optimized or c.xyz_initial
-        if not xyz_input:
+    for idx, res in batch_results:
+        if res is None:
             continue
+        c = conformers[idx]
+        c.xtb_energy_hartree = res["energy_hartree"]
+        c.xtb_energy_kcalmol = res["energy_kcalmol"]
+        c.xtb_gap_ev = res.get("gap_ev")
+        c.xtb_dipole_debye = res.get("dipole_debye")
 
-        try:
-            res = run_xtb_calculation(
-                xyz_str=xyz_input,
-                method=method,
-                opt=opt,
-                charge=charge,
-                multiplicity=multiplicity,
-                solvent=solvent,
-                threads=threads
-            )
+        # Update coordinates to xTB-optimized geometry
+        if opt and res.get("converged"):
+            c.xyz_optimized = res["xyz_optimized"]
 
-            c.xtb_energy_hartree = res["energy_hartree"]
-            c.xtb_energy_kcalmol = res["energy_kcalmol"]
-            c.xtb_gap_ev = res.get("gap_ev")
-            c.xtb_dipole_debye = res.get("dipole_debye")
-
-            # Update coordinates to xTB-optimized geometry
-            if opt and res.get("converged"):
-                c.xyz_optimized = res["xyz_optimized"]
-
-            refined.append(c)
-
-        except Exception as e:
-            logger.warning("Conformer %d failed in GFN-xTB: %s", c.conf_id, e)
-            continue
+        refined.append(c)
 
     if not refined:
         logger.warning("No conformer survived GFN-xTB refinement; restoring classical conformers.")
         return conformers
 
-    # Sort by xTB energy ascending
-    refined.sort(key=lambda x: x.xtb_energy_hartree if x.xtb_energy_hartree is not None else 999999.0)
+    # Sort deterministically by xTB energy ascending, breaking ties by conf_id
+    refined.sort(
+        key=lambda x: (
+            x.xtb_energy_hartree if x.xtb_energy_hartree is not None else 999999.0,
+            x.conf_id,
+        )
+    )
     min_energy = refined[0].xtb_energy_kcalmol if refined[0].xtb_energy_kcalmol is not None else 0.0
 
     for c in refined:

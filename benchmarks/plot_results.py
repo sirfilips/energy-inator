@@ -204,6 +204,62 @@ def plot_ring_inversions(fig_dir: Path) -> None:
     print(f"[OK] Saved fig3_ring_inversion_cremer_pople.{{png,pdf}} to {fig_dir}")
 
 
+def plot_scaling(results_dir: Path, fig_dir: Path) -> None:
+    """Generates Fig 4: Parallel & algorithmic scaling wall-clock runtime and speedup."""
+    sc_file = results_dir / "scaling_results.json"
+    if not sc_file.exists():
+        print(f"[SKIP] {sc_file} not found.")
+        return
+
+    with open(sc_file, "r", encoding="utf-8") as f:
+        data = json.load(f)
+
+    records = data.get("results", [])
+    if not records:
+        print("[SKIP] No scaling results to plot.")
+        return
+
+    df_mols = []
+    for r in records:
+        if r["molecule_name"] not in df_mols:
+            df_mols.append(r["molecule_name"])
+
+    fig, axes = plt.subplots(1, len(df_mols), figsize=(5.8 * len(df_mols), 4.5), dpi=300, squeeze=False)
+    for ax, mol_name in zip(axes[0], df_mols):
+        sub = [r for r in records if r["molecule_name"] == mol_name]
+        labels = [r["strategy_label"] for r in sub]
+        times = [r["elapsed_s"] for r in sub]
+        speedups = [r["speedup_vs_legacy"] for r in sub]
+        x = np.arange(len(labels))
+        colors = [PALETTE[i % len(PALETTE)] for i in range(len(labels))]
+
+        bars = ax.bar(x, times, color=colors, alpha=0.92, width=0.58)
+        for bar, sp in zip(bars, speedups):
+            h = bar.get_height()
+            ax.text(
+                bar.get_x() + bar.get_width() / 2,
+                h + max(times) * 0.025,
+                f"{sp:.2f}×",
+                ha="center",
+                va="bottom",
+                fontsize=8.8,
+                fontweight="bold",
+                color="#0f172a",
+            )
+        ax.set_ylim(0, max(times) * 1.2)
+        ax.set_xticks(x)
+        ax.set_xticklabels(labels, rotation=16, ha="right", fontsize=8.3)
+        ax.set_ylabel("Wall-clock time (s)", fontsize=10.5)
+        ax.set_title(f"Scaling: {mol_name}", fontsize=11.5, fontweight="bold")
+        ax.grid(axis="y", alpha=0.25, linestyle=":")
+
+    fig.tight_layout()
+    for ext in ("png", "pdf"):
+        fig.savefig(fig_dir / f"fig4_parallel_scaling.{ext}", dpi=300, bbox_inches="tight")
+    plt.close(fig)
+    print(f"[OK] Saved fig4_parallel_scaling.{{png,pdf}} to {fig_dir}")
+
+
 def generate_all_figures(results_dir: str) -> None:
     rdir = Path(results_dir)
     fig_dir = rdir / "figures"
@@ -211,6 +267,7 @@ def generate_all_figures(results_dir: str) -> None:
     plot_accuracy(rdir, fig_dir)
     plot_speedup(rdir, fig_dir)
     plot_ring_inversions(fig_dir)
+    plot_scaling(rdir, fig_dir)
 
 
 def main():

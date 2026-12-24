@@ -4,7 +4,8 @@ This directory provides a **reproducible, resumable, publication-grade benchmark
 
 1. **Part A — Conformational Accuracy (`run_accuracy_benchmark.py`)**: Evaluates 11 curated conformational equilibria across 5 physical interaction classes against literature **CCSD(T)/CBS** reference energies (computing `MAE`, `RMSE`, `Max Error`, `MSE`, $R^2$, and Spearman $\rho$), with automated post-optimization geometric basin verification (dihedrals and Cremer-Pople ring-puckering coordinates).
 2. **Part B — 2-Tier vs 3-Tier Speedup & Recovery Ablation (`run_speedup_benchmark.py`)**: Quantifies wall-clock speedup, DFT call reduction, global minimum recovery rate ($\Delta E_{\min} \le 0.10\text{ kcal/mol}$ and symmetry-aware RMSD), and ensemble observable consistency ($\langle\mu\rangle$, $S_{\text{conf}}$) when enabling the intermediate **GFN2-xTB** tier.
-3. **Part C — Publication Figures (`plot_results.py`)**: Automatically produces 300 DPI `.png` and vector `.pdf` figures plus `booktabs` LaTeX (`.tex`) and Markdown (`.md`) tables.
+3. **Part C — Parallel & Algorithmic Scaling (`run_scaling_benchmark.py`)**: Compares legacy sequential Hyper-Threading execution (`tight` grid) against physical-core `balanced` execution, auto multi-conformer worker pools (`ProcessPoolExecutor` with isolated `PSI_SCRATCH`), and parallel 3-tier `GFN2-xTB + DFT (+ Opt//SP)` workflows.
+4. **Part D — Publication Figures (`plot_results.py`)**: Automatically produces 300 DPI `.png` and vector `.pdf` figures plus `booktabs` LaTeX (`.tex`) and Markdown (`.md`) tables.
 
 ---
 
@@ -37,9 +38,11 @@ Every individual `(system, method)` calculation and every speedup molecule is ch
 ### Generated Artifacts (`benchmarks/results/<preset>/`)
 - `accuracy_results.{json,csv}`, `accuracy_summary.csv`, `accuracy_report.md`, `accuracy_table.tex`
 - `speedup_results.{json,csv}`, `speedup_report.md`, `speedup_table.tex`
+- `scaling_results.{json,csv}`, `scaling_report.md`, `scaling_table.tex`
 - `figures/fig1_accuracy_parity_mae.{png,pdf}`
 - `figures/fig2_speedup_ablation.{png,pdf}`
 - `figures/fig3_ring_inversion_cremer_pople.{png,pdf}`
+- `figures/fig4_parallel_scaling.{png,pdf}`
 
 *(Note: `benchmarks/results/` is gitignored so large raw outputs do not bloat the repository.)*
 

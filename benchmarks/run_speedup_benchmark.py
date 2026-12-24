@@ -8,7 +8,6 @@ Usage:
 
 import argparse
 import json
-import os
 import sys
 import tempfile
 from datetime import datetime
@@ -25,6 +24,7 @@ from energyinator.config import CalculationConfig
 from energyinator.constants import HARTREE_TO_KCALMOL
 from energyinator.geometry import parse_xyz_coords
 from energyinator.pipeline import run_pipeline
+from energyinator.resources import default_physical_cores, detect_cpu_topology
 from energyinator.xtb import is_xtb_available
 
 
@@ -143,8 +143,10 @@ def generate_speedup_latex(df: pd.DataFrame, preset: str) -> str:
 def run_speedup_benchmark(
     preset: str = "quick",
     output_dir: Optional[str] = None,
-    threads: int = 2,
+    threads: Optional[int] = None,
     memory: str = "4 GB",
+    workers: Optional[int] = None,
+    dft_grid_preset: str = "balanced",
     seed: int = 42,
     force: bool = False,
     subset: Optional[List[str]] = None,
@@ -153,6 +155,8 @@ def run_speedup_benchmark(
     if not is_xtb_available():
         raise FileNotFoundError("xTB executable is required for the 3-tier speedup ablation benchmark.")
 
+    topo = detect_cpu_topology()
+    eff_threads = int(threads) if threads is not None else topo["recommended_threads"]
     out_path = Path(output_dir or f"benchmarks/results/{preset}")
     ckpt_dir = out_path / "checkpoints" / "speedup"
     ckpt_dir.mkdir(parents=True, exist_ok=True)
@@ -162,7 +166,10 @@ def run_speedup_benchmark(
     records: List[Dict[str, Any]] = []
 
     print("=" * 72)
-    print(f" ENERGYINATOR SPEEDUP ABLATION | preset={preset} | {len(molecules)} molecules | {pcfg['method'].upper()}/{pcfg['basis']}")
+    print(
+        f" ENERGYINATOR SPEEDUP ABLATION | preset={preset} | {len(molecules)} molecules "
+        f"| {pcfg['method'].upper()}/{pcfg['basis']} | threads={eff_threads} | grid={dft_grid_preset}"
+    )
     print("=" * 72)
 
     for mol_spec in molecules:
@@ -193,8 +200,11 @@ def run_speedup_benchmark(
                 psi4_method=pcfg["method"],
                 psi4_basis=pcfg["basis"],
                 sp_only=pcfg["sp_only"],
-                psi4_threads=threads,
+                psi4_threads=eff_threads,
+                n_workers=workers,
+                dft_grid_preset=dft_grid_preset,
                 psi4_memory=memory,
+                enable_checkpoint=False,
                 random_seed=seed,
                 allow_method_fallback=False,
                 output_dir=td2,
@@ -214,8 +224,11 @@ def run_speedup_benchmark(
                 psi4_method=pcfg["method"],
                 psi4_basis=pcfg["basis"],
                 sp_only=pcfg["sp_only"],
-                psi4_threads=threads,
+                psi4_threads=eff_threads,
+                n_workers=workers,
+                dft_grid_preset=dft_grid_preset,
                 psi4_memory=memory,
+                enable_checkpoint=False,
                 random_seed=seed,
                 allow_method_fallback=False,
                 output_dir=td3,
@@ -275,7 +288,20 @@ def run_speedup_benchmark(
 
     out_path.mkdir(parents=True, exist_ok=True)
     with open(out_path / "speedup_results.json", "w", encoding="utf-8") as f:
-        json.dump({"preset": preset, "timestamp": timestamp, "config": pcfg, "results": records}, f, indent=2)
+        json.dump(
+            {
+                "preset": preset,
+                "timestamp": timestamp,
+                "cpu_topology": topo,
+                "threads": eff_threads,
+                "workers": workers,
+                "grid_preset": dft_grid_preset,
+                "config": pcfg,
+                "results": records,
+            },
+            f,
+            indent=2,
+        )
     df.to_csv(out_path / "speedup_results.csv", index=False)
     with open(out_path / "speedup_report.md", "w", encoding="utf-8") as f:
         f.write(generate_speedup_markdown(df, preset, timestamp))
@@ -291,7 +317,9 @@ def main():
     parser = argparse.ArgumentParser(description="Energyinator 2-Tier vs 3-Tier Speedup Ablation Benchmark")
     parser.add_argument("--preset", choices=["quick", "standard", "full"], default="quick")
     parser.add_argument("--output-dir", type=str, default=None)
-    parser.add_argument("--threads", type=int, default=min(4, os.cpu_count() or 2))
+    parser.add_argument("--threads", type=int, default=default_physical_cores())
+    parser.add_argument("--workers", type=int, default=None)
+    parser.add_argument("--grid-preset", choices=["fast", "balanced", "tight"], default="balanced")
     parser.add_argument("--memory", type=str, default="4 GB")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--force", action="store_true")
@@ -304,6 +332,8 @@ def main():
         output_dir=args.output_dir,
         threads=args.threads,
         memory=args.memory,
+        workers=args.workers,
+        dft_grid_preset=args.grid_preset,
         seed=args.seed,
         force=args.force,
         subset=subset,
