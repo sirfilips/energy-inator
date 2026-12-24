@@ -9,6 +9,8 @@ dependencies:
   - xtb
   - numpy
   - pandas
+  - matplotlib
+  - psutil
   - tqdm
   - openpyxl
   - requests

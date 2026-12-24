@@ -23,10 +23,10 @@ Before opening a pull request, please run both the linter and the test suite loc
 
 ```bash
 # Lint check (same rule set as CI)
-ruff check energyinator gui tests app_gui.py Energyinator.py
+ruff check energyinator gui tests benchmarks app_gui.py Energyinator.py
 
 # Bytecode compilation check
-python -m compileall -q app_gui.py Energyinator.py energyinator gui tests
+python -m compileall -q app_gui.py Energyinator.py energyinator gui tests benchmarks
 
 # Full unit test suite
 pytest -v

@@ -5,6 +5,22 @@ All notable changes to **Energyinator** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Extended Scientific Benchmark Suite (`benchmarks/`)**: Added 11 curated CCSD(T)/CBS conformational equilibria across 5 interaction classes (`run_accuracy_benchmark.py`), 2-tier vs 3-tier GFN2-xTB speedup & recovery ablation (`run_speedup_benchmark.py`), CPU/parallel scaling benchmark (`run_scaling_benchmark.py`), unified runner (`run_all.py`), LaTeX/Markdown exports, and 300 DPI PNG/PDF publication figure generator (`plot_results.py`).
+- **Hardware-Aware Parallel Execution (`energyinator/resources.py`, `energyinator/worker.py`)**: Automatic physical-core vs logical-thread detection via `psutil`, memory/thread budget splitting across conformers, and Windows/Linux-safe `spawn` `ProcessPoolExecutor` for Psi4 with isolated per-worker `PSI_SCRATCH` directories and `atexit` cleanup.
+- **Parallel Multi-Conformer GFN-xTB (`energyinator/xtb.py`)**: Added `run_xtb_batch()` using `ThreadPoolExecutor` over isolated `xtb` OS subprocesses in both `search` and `direct` modes.
+- **Psi4 Algorithmic Tuning (`energyinator/quantum.py`)**: Explicit `scf_type="df"`, `soscf=True`, `maxiter=100`, configurable `geom_maxiter`, and `DFT_GRID_PRESETS` (`fast`, `balanced`, `tight`).
+- **Integrated `Opt // SP` Refinement & Pipeline Checkpointing (`energyinator/pipeline.py`)**: Optional high-level single-point energy refinement after geometry optimization (with composite Gibbs/enthalpy energy shifting when vibrational frequencies are enabled) and SHA-256-validated per-conformer checkpoint/resume under `output_dir/checkpoints/`.
+- **CLI & GUI Performance Controls**: Added `--workers`, `--grid-preset`, `--geom-maxiter`, `--sp-method`, `--sp-basis`, and `--no-checkpoint` CLI flags, updated `-t / --threads` default to physical cores, and added matching controls (plus `def2-TZVP`) to the Streamlit sidebar.
+- **Author ORCID Metadata**: Added author ORCID (`0009-0007-5256-7323`) to `CITATION.cff`.
+
+### Changed
+- Added `matplotlib` and `psutil` to `environment.yml`, added `psutil` to `pyproject.toml` dependencies, and added the `benchmarks` optional extra (`matplotlib`).
+- Extended CI lint/compile checks in `.github/workflows/ci.yml` and `CONTRIBUTING.md` to cover `benchmarks/`.
+- Overhauled `README.md` with verified CCSD(T)/CBS standard benchmark highlights, a compact horizontal Mermaid workflow diagram, cross-platform installation instructions, and updated CLI reference.
+
 ## [1.1.0] - 2026-12-21
 
 ### Added
