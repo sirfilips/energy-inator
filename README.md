@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
 [![ORCID](https://img.shields.io/badge/ORCID-0009--0007--5256--7323-A6CE39.svg)](https://orcid.org/0009-0007-5256-7323)
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25700752.svg)](https://doi.org/10.5281/zenodo.25700752)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25699450.svg)](https://doi.org/10.5281/zenodo.25699450)
 
 **Hybrid 3-tier framework for conformational sampling, parallel semiempirical screening (GFN-xTB), and *ab initio* quantum chemistry (Psi4)**
 
@@ -223,9 +223,9 @@ python -m pytest -v
 
 ---
 
-## References & How to Cite
+## How to Cite
 
-If you use **Energyinator** in research, education, or publications, please cite the software using [CITATION.cff](CITATION.cff):
+If you use **Energyinator** in research, education, or publications, please cite the software using [CITATION.cff](CITATION.cff). For reproducibility, the BibTeX entry below cites the specific **v1.2.1** version DOI ([10.5281/zenodo.25700752](https://doi.org/10.5281/zenodo.25700752)); to refer to the latest release across all versions, use the **Concept DOI** ([10.5281/zenodo.25699450](https://doi.org/10.5281/zenodo.25699450)).
 
 ```bibtex
 @software{zanardi2026energyinator,
@@ -240,7 +240,7 @@ If you use **Energyinator** in research, education, or publications, please cite
 }
 ```
 
-Underlying methods: **RDKit** ([rdkit.org](https://www.rdkit.org)) · **ETKDGv3** (Wang & Riniker, *J. Chem. Inf. Model.* 2020, 60, 2044) · **GFN2-xTB** (Bannwarth, Ehlert & Grimme, *J. Chem. Theory Comput.* 2019, 15, 1652) · **Psi4** (Smith et al., *J. Chem. Phys.* 2020, 152, 184108) · **Kabsch Alignment** (*Acta Cryst. A* 1976, 32, 922) · **FAIR Principles** (Wilkinson et al., *Sci. Data* 2016, 3, 160018).
+Underlying methods: **RDKit** ([rdkit.org](https://www.rdkit.org)) · **ETKDGv3** (Wang et al., *J. Chem. Inf. Model.* 2020, 60, 2044) · **GFN2-xTB** (Bannwarth, Ehlert & Grimme, *J. Chem. Theory Comput.* 2019, 15, 1652) · **Psi4** (Smith et al., *J. Chem. Phys.* 2020, 152, 184108) · **Kabsch Alignment** (*Acta Cryst. A* 1976, 32, 922) · **FAIR Principles** (Wilkinson et al., *Sci. Data* 2016, 3, 160018).
 
 ---
 
