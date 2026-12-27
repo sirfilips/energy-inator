@@ -199,10 +199,21 @@ def test_scaling_report_generators():
             "dft_calcs": 6,
             "delta_e_min_kcalmol": 0.0001,
         },
+        {
+            "molecule_name": "n-Hexane",
+            "strategy_label": "Par 3-Tier xTB+DFT + SP",
+            "workers_used": 4,
+            "elapsed_s": 10.0,
+            "speedup_vs_legacy": 5.0,
+            "dft_calcs": 4,
+            "delta_e_min_kcalmol": float("nan"),
+        },
     ])
     topo = {"physical_cores": 4, "logical_threads": 8}
     md = generate_scaling_markdown(df, "quick", "2026-12-23 20:00:00", topo)
     tex = generate_scaling_latex(df, "quick")
 
-    assert "n-Hexane" in md and "2.50×" in md
-    assert "\\begin{table}" in tex and "2.50$\\times$" in tex
+    assert "n-Hexane" in md and "2.50×" in md and "| - |" in md
+    assert "\\begin{table}" in tex and "2.50$\\times$" in tex and "& - \\\\" in tex
+    assert "nan" not in md.lower()
+    assert "nan" not in tex.lower()

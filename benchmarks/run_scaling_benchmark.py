@@ -71,9 +71,14 @@ SCALING_PRESETS: Dict[str, Dict[str, Any]] = {
 }
 
 
-def _build_strategies(topo: Dict[str, Any], pcfg: Dict[str, Any]) -> List[Dict[str, Any]]:
+def _build_strategies(
+    topo: Dict[str, Any],
+    pcfg: Dict[str, Any],
+    workers: Optional[int] = None,
+) -> List[Dict[str, Any]]:
     phys = topo["physical_cores"]
     logical = topo["logical_threads"]
+    par_label = f"Par w={workers}" if workers is not None else "Par auto"
     strategies = [
         {
             "id": "seq_logical_tight",
@@ -95,8 +100,8 @@ def _build_strategies(topo: Dict[str, Any], pcfg: Dict[str, Any]) -> List[Dict[s
         },
         {
             "id": "par_multiworker_balanced",
-            "label": f"Par auto ({phys}t, balanced)",
-            "n_workers": None,
+            "label": f"{par_label} ({phys}t, balanced)",
+            "n_workers": workers,
             "threads": phys,
             "grid_preset": "balanced",
             "use_xtb": False,
@@ -108,7 +113,7 @@ def _build_strategies(topo: Dict[str, Any], pcfg: Dict[str, Any]) -> List[Dict[s
         strategies.append({
             "id": "par_3tier_opt_sp",
             "label": f"Par 3-Tier xTB+DFT{sp_tag}",
-            "n_workers": None,
+            "n_workers": workers,
             "threads": phys,
             "grid_preset": "balanced",
             "use_xtb": True,
@@ -118,7 +123,9 @@ def _build_strategies(topo: Dict[str, Any], pcfg: Dict[str, Any]) -> List[Dict[s
 
 
 def _fmt(val: Optional[float], decimals: int = 3) -> str:
-    return "-" if val is None else f"{val:.{decimals}f}"
+    if val is None or pd.isna(val):
+        return "-"
+    return f"{float(val):.{decimals}f}"
 
 
 def generate_scaling_markdown(df: pd.DataFrame, preset: str, timestamp: str, topo: Dict[str, Any]) -> str:
@@ -173,6 +180,7 @@ def run_scaling_benchmark(
     preset: str = "quick",
     output_dir: Optional[str] = None,
     memory: str = "8 GB",
+    workers: Optional[int] = None,
     seed: int = 42,
     force: bool = False,
     subset: Optional[List[str]] = None,
@@ -180,7 +188,7 @@ def run_scaling_benchmark(
     """Executes the resumable CPU/parallel scaling benchmark."""
     topo = detect_cpu_topology()
     pcfg = SCALING_PRESETS[preset]
-    strategies = _build_strategies(topo, pcfg)
+    strategies = _build_strategies(topo, pcfg, workers=workers)
 
     molecules = pcfg["molecules"]
     if subset:
@@ -298,6 +306,7 @@ def run_scaling_benchmark(
                 "timestamp": timestamp,
                 "cpu_topology": topo,
                 "memory": memory,
+                "workers": workers,
                 "results": records,
             },
             f,
@@ -319,6 +328,7 @@ def main():
     parser.add_argument("--preset", choices=["quick", "standard", "full"], default="quick")
     parser.add_argument("--output-dir", type=str, default=None)
     parser.add_argument("--memory", type=str, default="8 GB")
+    parser.add_argument("--workers", type=int, default=None, help="Cap parallel workers for multi-worker strategies.")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--molecules", type=str, default=None)
@@ -329,6 +339,7 @@ def main():
         preset=args.preset,
         output_dir=args.output_dir,
         memory=args.memory,
+        workers=args.workers,
         seed=args.seed,
         force=args.force,
         subset=subset,

@@ -2,8 +2,8 @@ cff-version: 1.2.0
 message: "If you use Energyinator in your research, education, or software, please cite it using the metadata below."
 type: software
 title: "Energyinator: Hybrid 3-Tier Framework for Conformational Sampling, Semiempirical Screening (GFN-xTB), and Quantum Chemistry (Psi4)"
-version: "1.1.0"
-date-released: "2026-12-21"
+version: "1.2.0"
+date-released: "2026-12-27"
 license: MIT
 repository-code: "https://github.com/sirfilips/energy-inator"
 url: "https://github.com/sirfilips/energy-inator"

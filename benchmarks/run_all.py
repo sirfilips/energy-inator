@@ -62,6 +62,7 @@ def main():
             preset=args.preset,
             output_dir=out_dir,
             memory=args.memory,
+            workers=args.workers,
             seed=args.seed,
             force=args.force,
         )

@@ -57,21 +57,23 @@ All validation benchmarks are reproducible and resumable via [benchmarks/](bench
 
 ### 1. Conformational Accuracy vs CCSD(T)/CBS (`--preset standard`, 11 Systems)
 
-Evaluated across 5 physical interaction classes: alkane sterics, stereoelectronic gauche effect, $\pi$-conjugation, intramolecular H-bonding, and ring strain (with post-optimization dihedral and Cremer-Pople geometric verification).
+Evaluated on a 12-vCPU Linux server (`ProLiant`, `balanced` grid) across 5 physical interaction classes: alkane sterics, stereoelectronic gauche effect, $\pi$-conjugation, intramolecular H-bonding, and ring strain (with post-optimization dihedral and Cremer-Pople geometric verification).
 
 | Method | Valid / Total | MAE (kcal/mol) | RMSE (kcal/mol) | Max Error | MSE (Signed) | $R^2$ | Spearman $\rho$ | Time (s) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **MMFF94** | 11 / 11 | 0.364 | 0.438 | 0.887 | +0.083 | 0.923 | 0.918 | 0.0 |
-| **GFN2-xTB** | 11 / 11 | 0.531 | 0.738 | 1.744 | -0.449 | 0.858 | 0.927 | 3.5 |
-| **B3LYP/6-31G(d)** | 11 / 11 | 0.475 | 0.528 | 0.933 | +0.389 | 0.954 | 0.946 | 669.3 |
-| **ωB97X-D/def2-SVP//B3LYP** | **11 / 11** | **0.251** | **0.279** | **0.413** | **-0.090** | **0.978** | **0.973** | **136.9** |
+| **GFN2-xTB** | 11 / 11 | 0.531 | 0.738 | 1.744 | -0.449 | 0.858 | 0.927 | 7.6 |
+| **B3LYP/6-31G(d)** | 11 / 11 | 0.475 | 0.528 | 0.933 | +0.389 | 0.954 | 0.946 | 1283.7 |
+| **ωB97X-D/def2-SVP//B3LYP** | **11 / 11** | **0.276** | **0.294** | **0.387** | **-0.119** | **0.976** | **0.964** | **376.2** |
 
 > With dispersion-corrected single-point refinement (`ωB97X-D/def2-SVP//B3LYP/6-31G(d)`), **all 11 systems fall within ±0.5 kcal/mol** of CCSD(T)/CBS references while eliminating the dispersion bias of bare B3LYP.
 
-### 2. 3-Tier Speedup Ablation & Parallel Scaling
+### 2. 3-Tier Speedup Ablation & Parallel Scaling (`ProLiant`, 12 vCPU, `--preset standard`)
 
-* **2-Tier vs 3-Tier (`B3LYP/6-31G(d)` Opt, `n_conf=30`):** Mean speedup **2.57×** with **100% global minimum recovery** ($\Delta E_{\min} \le 0.10\text{ kcal/mol}$). On **Ibuprofen** (4 rotors, 20 unique conformers), runtime drops from **7859.7 s → 1323.6 s (5.94×, −75% DFT calls)** with $\Delta E_{\min} = 0.011\text{ kcal/mol}$.
-* **Parallel Scaling vs Legacy Sequential HT (`n`-Hexane `B3LYP/3-21G` SP, `n_conf=15`):** Physical-core scheduling, `balanced` grid pruning, multi-worker execution, and parallel 3-tier filtering achieve **2.84×** speedup on a 4-core desktop (`i7-6700K`: `103.09 s → 36.24 s`) and **3.21×** on a 12-vCPU Debian 13 container (`134.28 s → 41.87 s`).
+* **2-Tier vs 3-Tier (`B3LYP/6-31G(d)` Opt, `n_conf=30`):** Mean speedup **2.23×** with **100% global minimum recovery** ($\Delta E_{\min} \le 0.10\text{ kcal/mol}$). On **Ibuprofen** (4 rotors, 18 unique conformers), runtime drops from **20762.2 s → 4314.9 s (4.81×, −72% DFT calls)** recovering the exact same minimum ($\Delta E_{\min} = 0.000\text{ kcal/mol}$, `RMSD = 0.003 Å`).
+* **Parallel & Algorithmic Scaling vs Legacy Sequential (`B3LYP/6-31G(d)` Opt, `n_conf=30`):**
+  * ***n*-Hexane:** `3022.1 s` (`Seq 1w×12t tight`) → **`622.9 s`** (`Par 3-Tier + Opt//SP`, 5 workers) — **4.85× speedup**.
+  * **Ibuprofen:** `49318.4 s` (`13.7 h`, `Seq 1w×12t tight`) → **`5870.0 s`** (`1.6 h`, `Par 3-Tier + Opt//SP`, 4 workers) — **8.40× speedup** while simultaneously upgrading the final electronic energy level to `ωB97X-D/def2-SVP//B3LYP`.
 
 ```bash
 # Fast smoke test (accuracy + speedup + scaling + 4 figures)
@@ -225,7 +227,7 @@ If you use **Energyinator** in research, education, or publications, please cite
 @software{zanardi2026energyinator,
   author       = {Zanardi, Filippo},
   title        = {Energyinator: Hybrid 3-Tier Framework for Conformational Sampling, Semiempirical Screening (GFN-xTB), and Quantum Chemistry (Psi4)},
-  version      = {1.1.0},
+  version      = {1.2.0},
   year         = {2026},
   license      = {MIT},
   url          = {https://github.com/sirfilips/energy-inator}

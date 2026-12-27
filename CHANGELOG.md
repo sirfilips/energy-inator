@@ -5,7 +5,7 @@ All notable changes to **Energyinator** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.2.0] - 2026-12-27
 
 ### Added
 - **Extended Scientific Benchmark Suite (`benchmarks/`)**: Added 11 curated CCSD(T)/CBS conformational equilibria across 5 interaction classes (`run_accuracy_benchmark.py`), 2-tier vs 3-tier GFN2-xTB speedup & recovery ablation (`run_speedup_benchmark.py`), CPU/parallel scaling benchmark (`run_scaling_benchmark.py`), unified runner (`run_all.py`), LaTeX/Markdown exports, and 300 DPI PNG/PDF publication figure generator (`plot_results.py`).
@@ -19,7 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Added `matplotlib` and `psutil` to `environment.yml`, added `psutil` to `pyproject.toml` dependencies, and added the `benchmarks` optional extra (`matplotlib`).
 - Extended CI lint/compile checks in `.github/workflows/ci.yml` and `CONTRIBUTING.md` to cover `benchmarks/`.
-- Overhauled `README.md` with verified CCSD(T)/CBS standard benchmark highlights, a compact horizontal Mermaid workflow diagram, cross-platform installation instructions, and updated CLI reference.
+- Overhauled `README.md` with verified `v1.2.0` ProLiant (12 vCPU) CCSD(T)/CBS standard benchmark results, a compact horizontal Mermaid workflow diagram, cross-platform installation instructions, and updated CLI reference.
+
+### Fixed
+- **Scaling Report Formatting & Worker Cap (`benchmarks/run_scaling_benchmark.py`, `benchmarks/run_all.py`)**: Rendered missing/NaN `ΔE Min` values for `Opt // SP` rows as `-` in Markdown and LaTeX outputs instead of `nan`, and added explicit `--workers` forwarding to cap parallel memory usage on constrained servers.
 
 ## [1.1.0] - 2026-12-21
 
