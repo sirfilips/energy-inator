@@ -187,8 +187,8 @@ def _export_fair_and_json(
 
         orca_str = generate_orca_input(
             best_conf,
-            method=config.psi4_method,
-            basis=config.psi4_basis,
+            method=res.method,
+            basis=res.basis,
             solvent=config.solvent,
             charge=charge,
             multiplicity=multiplicity,
@@ -199,8 +199,8 @@ def _export_fair_and_json(
 
         gau_str = generate_gaussian_input(
             best_conf,
-            method=config.psi4_method,
-            basis=config.psi4_basis,
+            method=res.method,
+            basis=res.basis,
             solvent=config.solvent,
             charge=charge,
             multiplicity=multiplicity,
@@ -495,13 +495,16 @@ def _run_search_pipeline(config: CalculationConfig) -> CalculationResult:
                 opt_method_record = opt_method_used
                 opt_basis_used = config.psi4_basis
                 effective_basis_used = config.sp_refinement_basis
+                unique_confs.sort(
+                    key=lambda c: c.dft_energy_hartree if c.dft_energy_hartree is not None else float("inf")
+                )
             else:
                 sp_refinement_active = False
                 logger.warning("Single-Point refinement failed on all conformers; retaining optimization energies.")
 
         # 9. Optional Vibrational Frequencies & Gibbs free energy on top conformers
         if config.calc_frequencies and not config.sp_only:
-            n_freq = min(max(1, config.freq_top_n), len(unique_confs))
+            n_freq = len(unique_confs) if config.freq_top_n <= 0 else min(config.freq_top_n, len(unique_confs))
             logger.info(f"Calculating vibrational frequencies and thermal corrections for top {n_freq} conformer(s)...")
             freq_tasks = [
                 {

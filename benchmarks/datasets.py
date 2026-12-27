@@ -1,4 +1,4 @@
-"""Curated CCSD(T)/CBS conformational datasets and deterministic conformer builders.
+"""Curated high-level literature conformational datasets and deterministic conformer builders.
 
 All reference relative energies are defined as:
     Delta E_ref = E(state_B) - E(state_A) > 0  [kcal/mol]
@@ -120,8 +120,8 @@ ACCURACY_SYSTEMS: List[Dict[str, Any]] = [
         "state_a_label": "Gauche",
         "state_b_label": "Anti",
         "reference_delta_e_kcalmol": 0.80,
-        "reference_level": "CCSD(T)/CBS",
-        "citation": "Wiberg et al., J. Phys. Chem. A 1995, 99, 9072; Rablen et al., J. Am. Chem. Soc. 1999",
+        "reference_level": "QCISD(T)/MP2 literature",
+        "citation": "Wiberg et al., J. Phys. Chem. 1995, 99, 9072",
         "presets": ["quick", "standard", "full"],
         "geometry_spec": {
             "type": "dihedrals",
@@ -142,8 +142,8 @@ ACCURACY_SYSTEMS: List[Dict[str, Any]] = [
         "state_a_label": "Anti",
         "state_b_label": "Gauche",
         "reference_delta_e_kcalmol": 1.15,
-        "reference_level": "CCSD(T)/aug-cc-pVQZ",
-        "citation": "Wiberg et al., J. Phys. Chem. A 1995, 99, 9072",
+        "reference_level": "QCISD(T)/MP2 literature",
+        "citation": "Wiberg et al., J. Phys. Chem. 1995, 99, 9072",
         "presets": ["standard", "full"],
         "geometry_spec": {
             "type": "dihedrals",
@@ -208,8 +208,8 @@ ACCURACY_SYSTEMS: List[Dict[str, Any]] = [
         "state_a_label": "Gg'",
         "state_b_label": "Tt",
         "reference_delta_e_kcalmol": 1.80,
-        "reference_level": "CCSD(T)/aug-cc-pVTZ",
-        "citation": "Dixon & Smart, J. Phys. Chem. 1988; Radom et al., J. Am. Chem. Soc.",
+        "reference_level": "MP2/TZP literature",
+        "citation": "Dixon & Smart, J. Phys. Chem. 1991, 95, 1609",
         "presets": ["standard", "full"],
         "geometry_spec": {
             "type": "dihedrals",
@@ -230,8 +230,8 @@ ACCURACY_SYSTEMS: List[Dict[str, Any]] = [
         "state_a_label": "Chair",
         "state_b_label": "Twist-Boat",
         "reference_delta_e_kcalmol": 5.97,
-        "reference_level": "DLPNO-CCSD(T)/CBS",
-        "citation": "Squillacote et al., J. Am. Chem. Soc. 1975, 97, 3299; Neese et al. / DLPNO-CCSD(T) benchmark",
+        "reference_level": "High-level CCSD(T)/CBS electronic gap; cf. Squillacote et al., J. Am. Chem. Soc. 1975, 97, 3244 (exp. IR)",
+        "citation": "Squillacote et al., J. Am. Chem. Soc. 1975, 97, 3244; DLPNO-CCSD(T)/CBS electronic gap",
         "presets": ["quick", "standard", "full"],
         "geometry_spec": {
             "type": "ring6_chair_twist",
@@ -245,8 +245,8 @@ ACCURACY_SYSTEMS: List[Dict[str, Any]] = [
         "state_a_label": "Equatorial",
         "state_b_label": "Axial",
         "reference_delta_e_kcalmol": 1.75,
-        "reference_level": "CCSD(T)/CBS (A-value)",
-        "citation": "Eliel & Wilen, Stereochemistry of Organic Compounds 1994; CCSD(T)/CBS gas-phase A-value",
+        "reference_level": "Experimental A-value (Delta G°)",
+        "citation": "Eliel & Wilen, Stereochemistry of Organic Compounds, Wiley, 1994",
         "presets": ["standard", "full"],
         "geometry_spec": {
             "type": "ring6_eq_ax",

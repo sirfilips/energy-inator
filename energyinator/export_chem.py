@@ -64,8 +64,12 @@ def generate_orca_input(
         route_method = "B3LYP D3BJ"
     elif m == "wb97x-d":
         route_method = "wB97X-D3"
-    elif m in ["pbe", "pbe0"]:
+    elif m == "pbe":
+        route_method = "PBE D3BJ"
+    elif m == "pbe0":
         route_method = "PBE0 D3BJ"
+    elif m == "hf":
+        route_method = "HF"
     elif m == "mp2":
         route_method = "RI-MP2"
     else:
@@ -118,12 +122,23 @@ def generate_gaussian_input(
     if not chk_filename:
         chk_filename = f"conformer_{conf.conf_id}.chk"
 
+    gau_method_map = {
+        "b3lyp": "B3LYP",
+        "wb97x-d": "wB97XD",
+        "pbe": "PBEPBE",
+        "pbe0": "PBE1PBE",
+        "hf": "HF",
+        "mp2": "MP2",
+    }
+    m_key = method.lower().strip()
+    gau_method = gau_method_map.get(m_key, method)
+
     solv_clean = solvent.lower().strip() if solvent else None
     scrf_str = ""
     if solv_clean and solv_clean in GAUSSIAN_SOLVENT_MAP:
         scrf_str = f"scrf=(pcm,solvent={GAUSSIAN_SOLVENT_MAP[solv_clean]})"
 
-    route = f"#p {method}/{basis} {calc_type} {scrf_str}".strip()
+    route = f"#p {gau_method}/{basis} {calc_type} {scrf_str}".strip()
 
     delta_e = conf.delta_dft_kcalmol if conf.delta_dft_kcalmol is not None else 0.0
     lines = [
@@ -185,6 +200,14 @@ def generate_run_recipe(
     extra_metadata: Optional[Dict[str, Any]] = None
 ) -> Dict[str, Any]:
     """Generates a FAIR-compliant, reproducible execution recipe capturing exact software versions and run parameters."""
+    xtb_ver = None
+    try:
+        from energyinator.xtb import get_xtb_version, is_xtb_available
+        if is_xtb_available():
+            xtb_ver = get_xtb_version()
+    except Exception:
+        xtb_ver = None
+
     recipe = {
         "generator": "Energyinator Quantum Molecular Studio",
         "timestamp_iso": datetime.now().isoformat(),
@@ -194,7 +217,8 @@ def generate_run_recipe(
             "release": platform.release(),
             "python_version": sys.version.split()[0],
             "rdkit_version": getattr(rdkit, "__version__", "unknown"),
-            "psi4_version": getattr(psi4, "__version__", "unknown")
+            "psi4_version": getattr(psi4, "__version__", "unknown"),
+            "xtb_version": xtb_ver,
         },
         "target_molecule": {
             "smiles": res.smiles,
@@ -208,6 +232,10 @@ def generate_run_recipe(
             "method": res.method,
             "method_fallback_occurred": getattr(res, "method_fallback_occurred", False),
             "basis": res.basis,
+            "opt_method": getattr(res, "opt_method", None),
+            "opt_basis": getattr(res, "opt_basis", None),
+            "dft_grid_preset": getattr(res, "dft_grid_preset", None),
+            "n_workers_used": getattr(res, "n_workers_used", 1),
             "force_field": res.force_field,
             "used_xtb": getattr(res, "used_xtb", False),
             "xtb_method": getattr(res, "xtb_method", None),

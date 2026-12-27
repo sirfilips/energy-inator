@@ -44,7 +44,7 @@ flowchart LR
 
 ### Thermodynamics, Visualization & FAIR Exports
 * **Boltzmann Ensemble Observables**: Macroscopic weighted averages ($\langle\mu\rangle$, $\langle\text{Gap}\rangle$) and exact conformational mixing entropy accounting for physical degeneracy $g_i$ (kept strictly separate from sampling `collapsed_count`):
-  $$S_{\text{conf}} = -R \sum_{i=1}^{N} p_i \ln\!\left(\frac{p_i}{g_i}\right), \qquad \Delta G_{\text{conf}} = -T S_{\text{conf}}$$
+  $$S_{\text{conf}} = -R \sum_{i=1}^{N} p_i \ln\!\left(\frac{p_i}{g_i}\right), \qquad \Delta G_{\text{conf,ent}} = -T S_{\text{conf}}$$
 * **3D Viewer & Orbital Isosurfaces**: WebGL 3Dmol.js rendering of Psi4 Gaussian Cube files (`HOMO`/`LUMO` ±1, ±2), Kabsch (SVD) conformer overlay, and interactive bond/angle/dihedral inspection.
 * **1D/2D PES & Ring Inversion**: Auto-detection of rotatable bonds and cyclic substructures, live hover-linked Plotly + 3Dmol.js torsional scans, 2D Ramachandran-like energy maps, and Cremer-Pople 6-membered ring inversion & pseudorotation profiles.
 * **FAIR & HPC Interoperability**: One-click export of Excel (`.xlsx`), multi-frame `.xyz` trajectories, ready-to-run **ORCA** (`.inp`) and **Gaussian** (`.gjf`) inputs, `calculation_recipe.json` metadata, and a complete ZIP bundle.
@@ -56,9 +56,9 @@ flowchart LR
 
 All validation benchmarks are reproducible and resumable via [benchmarks/](benchmarks/README.md).
 
-### 1. Conformational Accuracy vs CCSD(T)/CBS (`--preset standard`, 11 Systems)
+### 1. Conformational Accuracy vs Curated High-Level Literature Benchmarks (`--preset standard`, 11 Systems)
 
-Evaluated on a 12-vCPU Linux server (`ProLiant`, `balanced` grid) across 5 physical interaction classes: alkane sterics, stereoelectronic gauche effect, $\pi$-conjugation, intramolecular H-bonding, and ring strain (with post-optimization dihedral and Cremer-Pople geometric verification).
+Evaluated on a 12-vCPU Linux server (`ProLiant`, `balanced` grid) across 5 physical interaction classes: alkane sterics, stereoelectronic gauche effect, $\pi$-conjugation, intramolecular H-bonding, and ring strain (with post-optimization dihedral and Cremer-Pople geometric verification). Reference energies combine W1h-val/CCSD(T)/CBS, QCISD(T)/MP2, MP2/TZP, and experimental A-value literature values.
 
 | Method | Valid / Total | MAE (kcal/mol) | RMSE (kcal/mol) | Max Error | MSE (Signed) | $R^2$ | Spearman $\rho$ | Time (s) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -67,7 +67,7 @@ Evaluated on a 12-vCPU Linux server (`ProLiant`, `balanced` grid) across 5 physi
 | **B3LYP/6-31G(d)** | 11 / 11 | 0.475 | 0.528 | 0.933 | +0.389 | 0.954 | 0.946 | 1283.7 |
 | **ωB97X-D/def2-SVP//B3LYP** | **11 / 11** | **0.276** | **0.294** | **0.387** | **-0.119** | **0.976** | **0.964** | **376.2** |
 
-> With dispersion-corrected single-point refinement (`ωB97X-D/def2-SVP//B3LYP/6-31G(d)`), **all 11 systems fall within ±0.5 kcal/mol** of CCSD(T)/CBS references while eliminating the dispersion bias of bare B3LYP.
+> With dispersion-corrected single-point refinement (`ωB97X-D/def2-SVP//B3LYP/6-31G(d)`), **all 11 systems fall within ±0.5 kcal/mol** of the curated high-level literature references (`CC-6 MAE = 0.246 kcal/mol` on the 6 strictly coupled-cluster-referenced equilibria) while eliminating the dispersion bias of bare B3LYP.
 
 ### 2. 3-Tier Speedup Ablation & Parallel Scaling (`ProLiant`, 12 vCPU, `--preset standard`)
 
@@ -191,6 +191,7 @@ python -m energyinator.cli --direct --direct-list-file isomers.smi -m wb97x-d -b
 | `--memory` | | `'8 GB'` | Total RAM budget allocated across Psi4 worker(s) |
 | `--solvent` | | `None` | Implicit IEFPCM solvent (`water`, `chloroform`, `dmso`, etc.) |
 | `--frequencies` | | `False` | Harmonic frequencies and Gibbs free energy ($\Delta G^\circ$) |
+| `--freq-top-n` | | `1` | Number of lowest-energy unique conformers for frequencies (`0` for all) |
 | `--sp-only` | | `False` | Single-point energy only (skip optimization) |
 | `--charge` / `--multiplicity` | | `Auto` | Override formal charge / spin multiplicity |
 | `--temp` | | `298.15` | Temperature (K) for Boltzmann statistics & thermochemistry |
@@ -207,7 +208,7 @@ python -m energyinator.cli --direct --direct-list-file isomers.smi -m wb97x-d -b
 energy-inator/
 ├── energyinator/     # Core package (pipeline, resources, worker, quantum, xtb, conformers, scan, analysis, export_chem)
 ├── gui/              # Streamlit Molecular Studio (components, tabs, services, styles)
-├── benchmarks/       # CCSD(T)/CBS accuracy, 3-tier speedup, and parallel scaling suite + figure generator
+├── benchmarks/       # Literature conformational accuracy, 3-tier speedup, and parallel scaling suite + figure generator
 ├── tests/            # Automated pytest unit and integration suite
 ├── app_gui.py        # Streamlit entrypoint
 ├── environment.yml   # Conda / Mamba environment specification
@@ -230,7 +231,7 @@ If you use **Energyinator** in research, education, or publications, please cite
 @software{zanardi2026energyinator,
   author       = {Zanardi, Filippo},
   title        = {Energyinator: Hybrid 3-Tier Framework for Conformational Sampling, Semiempirical Screening (GFN-xTB), and Quantum Chemistry (Psi4)},
-  version      = {1.2.0},
+  version      = {1.2.1},
   year         = {2026},
   publisher    = {Zenodo},
   doi          = {10.5281/zenodo.25699451},

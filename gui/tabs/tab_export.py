@@ -54,7 +54,7 @@ def render_tab_export(res: CalculationResult):
             row["SMILES"] = c.smiles or res.smiles
 
         row.update({
-            "Degeneracy (g_i)": c.degeneracy,
+            "Energy Cluster Size": c.degeneracy,
             "Energy (Hartree)": f"{c.dft_energy_hartree:.6f}" if c.dft_energy_hartree is not None else "-",
             "Energy (kcal/mol)": f"{c.dft_energy_kcalmol:.2f}" if c.dft_energy_kcalmol is not None else "-",
             "Energy (eV)": f"{c.dft_energy_ev:.3f}" if c.dft_energy_ev is not None else "-",

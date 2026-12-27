@@ -78,11 +78,14 @@ def _build_strategies(
 ) -> List[Dict[str, Any]]:
     phys = topo["physical_cores"]
     logical = topo["logical_threads"]
+    has_ht = logical > phys
+    tight_lbl = f"Seq 1w×{logical}t (HT, tight)" if has_ht else f"Seq 1w×{phys}t (tight)"
+    bal_lbl = f"Seq 1w×{phys}t (phys, balanced)" if has_ht else f"Seq 1w×{phys}t (balanced)"
     par_label = f"Par w={workers}" if workers is not None else "Par auto"
     strategies = [
         {
             "id": "seq_logical_tight",
-            "label": f"Seq 1w×{logical}t (HT, tight)",
+            "label": tight_lbl,
             "n_workers": 1,
             "threads": logical,
             "grid_preset": "tight",
@@ -91,7 +94,7 @@ def _build_strategies(
         },
         {
             "id": "seq_physical_balanced",
-            "label": f"Seq 1w×{phys}t (phys, balanced)",
+            "label": bal_lbl,
             "n_workers": 1,
             "threads": phys,
             "grid_preset": "balanced",

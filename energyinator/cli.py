@@ -193,6 +193,12 @@ def parse_args():
         help="Disable per-conformer checkpoint/resume inside output_dir/checkpoints."
     )
     parser.add_argument(
+        "--freq-top-n",
+        type=int,
+        default=1,
+        help="Number of lowest-energy conformers for harmonic frequency calculations (0 for all unique conformers)."
+    )
+    parser.add_argument(
         "--memory",
         type=str,
         default="8 GB",
@@ -394,11 +400,18 @@ def main():
                 xtb_top_n=args.xtb_top_n,
                 psi4_memory=args.memory,
                 psi4_threads=args.threads,
+                n_workers=args.workers,
                 psi4_method=args.method,
                 psi4_basis=args.basis,
+                dft_grid_preset=args.grid_preset,
+                geom_maxiter=args.geom_maxiter,
+                sp_refinement_method=args.sp_method,
+                sp_refinement_basis=args.sp_basis,
+                enable_checkpoint=not args.no_checkpoint,
                 sp_only=args.sp_only,
                 solvent=args.solvent,
                 calc_frequencies=args.frequencies,
+                freq_top_n=args.freq_top_n,
                 charge=args.charge,
                 multiplicity=args.multiplicity,
                 temperature_k=args.temp,
@@ -447,6 +460,7 @@ def main():
         sp_only=args.sp_only,
         solvent=args.solvent,
         calc_frequencies=args.frequencies,
+        freq_top_n=args.freq_top_n,
         charge=args.charge,
         multiplicity=args.multiplicity,
         temperature_k=args.temp,

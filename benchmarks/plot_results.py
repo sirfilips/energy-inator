@@ -8,6 +8,7 @@ from pathlib import Path
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.ticker import MaxNLocator  # noqa: E402
 import numpy as np  # noqa: E402
 from rdkit import Chem  # noqa: E402
 
@@ -15,6 +16,11 @@ from energyinator.geometry import find_rings  # noqa: E402
 from energyinator.scan import run_ring_inversion_6  # noqa: E402
 
 PALETTE = ["#2563eb", "#0d9488", "#d97706", "#dc2626", "#7c3aed"]
+
+
+def _fmt_method_label(method_id: str) -> str:
+    """Formats ASCII method names cleanly with Greek omega for publication plots."""
+    return str(method_id).replace("wB97X-D", "$\\omega$B97X-D")
 
 
 def plot_accuracy(results_dir: Path, fig_dir: Path) -> None:
@@ -34,6 +40,7 @@ def plot_accuracy(results_dir: Path, fig_dir: Path) -> None:
         return
 
     methods = [s["method_id"] for s in summary]
+    display_methods = [_fmt_method_label(m) for m in methods]
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.2, 4.6), dpi=300)
 
     # Panel A: Parity scatter
@@ -45,7 +52,7 @@ def plot_accuracy(results_dir: Path, fig_dir: Path) -> None:
     ax1.plot([lo, hi], [lo, hi], "--", color="#64748b", linewidth=1.2, label="Identity (y = x)")
     ax1.fill_between([lo, hi], [lo - 0.5, hi - 0.5], [lo + 0.5, hi + 0.5], color="#cbd5e1", alpha=0.25, label="±0.5 kcal/mol")
 
-    for idx, m_id in enumerate(methods):
+    for idx, (m_id, m_lbl) in enumerate(zip(methods, display_methods)):
         pts = [r for r in results if r["method_id"] == m_id]
         ax1.scatter(
             [p["delta_e_ref_kcalmol"] for p in pts],
@@ -54,13 +61,13 @@ def plot_accuracy(results_dir: Path, fig_dir: Path) -> None:
             color=PALETTE[idx % len(PALETTE)],
             edgecolor="white",
             linewidth=0.7,
-            label=m_id,
+            label=m_lbl,
             zorder=3,
         )
 
     ax1.set_xlim(lo, hi)
     ax1.set_ylim(lo, hi)
-    ax1.set_xlabel("Reference $\\Delta E$ CCSD(T)/CBS (kcal/mol)", fontsize=10.5)
+    ax1.set_xlabel("Reference $\\Delta E$ (kcal/mol)", fontsize=10.5)
     ax1.set_ylabel("Calculated $\\Delta E$ (kcal/mol)", fontsize=10.5)
     ax1.set_title("A. Conformational Energy Parity", fontsize=11.5, fontweight="bold")
     ax1.legend(fontsize=8.2, loc="upper left", frameon=True)
@@ -74,15 +81,24 @@ def plot_accuracy(results_dir: Path, fig_dir: Path) -> None:
 
     b1 = ax2.bar(x - width / 2, maes, width, label="MAE", color="#2563eb", alpha=0.92)
     b2 = ax2.bar(x + width / 2, rmses, width, label="RMSE", color="#0d9488", alpha=0.92)
+    max_h = max(maes + rmses)
     for bars in (b1, b2):
         for bar in bars:
             h = bar.get_height()
-            ax2.text(bar.get_x() + bar.get_width() / 2, h + 0.02, f"{h:.2f}", ha="center", va="bottom", fontsize=7.8)
+            ax2.text(
+                bar.get_x() + bar.get_width() / 2,
+                h + max_h * 0.022,
+                f"{h:.3f}",
+                ha="center",
+                va="bottom",
+                fontsize=7.3,
+            )
 
+    ax2.set_ylim(0, max_h * 1.18)
     ax2.set_xticks(x)
-    ax2.set_xticklabels(methods, rotation=16, ha="right", fontsize=8.8)
+    ax2.set_xticklabels(display_methods, rotation=16, ha="right", fontsize=8.8)
     ax2.set_ylabel("Error (kcal/mol)", fontsize=10.5)
-    ax2.set_title("B. MAE and RMSE vs CCSD(T)/CBS", fontsize=11.5, fontweight="bold")
+    ax2.set_title("B. MAE and RMSE vs Reference", fontsize=11.5, fontweight="bold")
     ax2.legend(fontsize=9, frameon=True)
     ax2.grid(axis="y", alpha=0.25, linestyle=":")
 
@@ -138,6 +154,7 @@ def plot_speedup(results_dir: Path, fig_dir: Path) -> None:
     ax2.set_xticklabels(names, rotation=15, ha="right", fontsize=9)
     ax2.set_ylabel("Number of Psi4 DFT calculations", fontsize=10.5)
     ax2.set_title("B. DFT Evaluations Forwarded to Psi4", fontsize=11.5, fontweight="bold")
+    ax2.yaxis.set_major_locator(MaxNLocator(integer=True))
     ax2.legend(fontsize=8.5, frameon=True)
     ax2.grid(axis="y", alpha=0.25, linestyle=":")
 
@@ -188,7 +205,7 @@ def plot_ring_inversions(fig_dir: Path) -> None:
                 ax.annotate(lbl, (cx[idx], dy[idx]), xytext=offset, textcoords="offset points", ha="center", fontsize=8.0, color="#0f172a")
         b_idx = kp.get("boat_idx")
         if b_idx is not None and px and py[b_idx] is not None:
-            ax.annotate("Boat", (px[b_idx], py[b_idx]), xytext=(0, 8), textcoords="offset points", ha="center", fontsize=8.0, color="#0e7490")
+            ax.annotate("Boat", (px[b_idx], py[b_idx]), xytext=(0, -15), textcoords="offset points", ha="center", fontsize=8.0, color="#0e7490")
 
         ax.set_title(f"{title} (MMFF94)", fontsize=11.5, fontweight="bold")
         ax.set_xlabel("Conformational Coordinate (°)", fontsize=10.5)
@@ -196,7 +213,7 @@ def plot_ring_inversions(fig_dir: Path) -> None:
         ax.legend(fontsize=8.0, loc="upper right", frameon=True)
 
     axes[0].set_ylabel("Relative $\\Delta E$ (kcal/mol)", fontsize=10.5)
-    axes[0].set_ylim(-1.6, 13.5)
+    axes[0].set_ylim(-1.6, 15.2)
     fig.tight_layout()
     for ext in ("png", "pdf"):
         fig.savefig(fig_dir / f"fig3_ring_inversion_cremer_pople.{ext}", dpi=300, bbox_inches="tight")
@@ -224,10 +241,22 @@ def plot_scaling(results_dir: Path, fig_dir: Path) -> None:
         if r["molecule_name"] not in df_mols:
             df_mols.append(r["molecule_name"])
 
+    topo = data.get("cpu_topology") or {}
+    no_ht_distinction = (
+        topo.get("physical_cores") is not None
+        and topo.get("logical_threads") is not None
+        and topo.get("physical_cores") == topo.get("logical_threads")
+    )
+
     fig, axes = plt.subplots(1, len(df_mols), figsize=(5.8 * len(df_mols), 4.5), dpi=300, squeeze=False)
     for ax, mol_name in zip(axes[0], df_mols):
         sub = [r for r in records if r["molecule_name"] == mol_name]
-        labels = [r["strategy_label"] for r in sub]
+        labels = []
+        for r in sub:
+            lbl = str(r["strategy_label"])
+            if no_ht_distinction:
+                lbl = lbl.replace("(HT, tight)", "(tight)").replace("(phys, balanced)", "(balanced)")
+            labels.append(lbl)
         times = [r["elapsed_s"] for r in sub]
         speedups = [r["speedup_vs_legacy"] for r in sub]
         x = np.arange(len(labels))

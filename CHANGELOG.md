@@ -5,6 +5,21 @@ All notable changes to **Energyinator** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1] - 2026-12-28
+
+### Added
+- **CLI Frequency Control (`energyinator/cli.py`)**: Added `--freq-top-n` flag (`default=1`; set `0` to compute harmonic vibrational frequencies for all unique conformers).
+
+### Changed
+- **Thermodynamic & Degeneracy UI Clarity (`gui/tabs/tab_export.py`, `gui/tabs/tab_thermo.py`, `README.md`)**: Renamed export column `"Degeneracy (g_i)"` to `"Energy Cluster Size"`, updated the $S_{\text{conf}}$ tooltip to explicitly note `/ g_i`, and clarified the entropic contribution as `"Entropic Term (-T·S_conf)"` ($\Delta G_{\text{conf,ent}} = -T S_{\text{conf}}$).
+- **Benchmark Provenance & Labels (`benchmarks/datasets.py`, `benchmarks/run_scaling_benchmark.py`, `benchmarks/plot_results.py`, `README.md`)**: Clarified literature reference levels and citations across the 11-system conformational benchmark (distinguishing W1h-val/CCSD(T)/CBS, QCISD(T)/MP2, MP2/TZP, and experimental A-values), sanitized `(HT, tight)`/`(phys, balanced)` labels when physical and logical core counts match, added Greek `ω` formatting, 3-decimal bar labels, and improved headroom/annotation placement in Figs. 1–4 (including integer y-ticks in Fig. 2 Panel B).
+- **FAIR Recipe Provenance (`energyinator/export_chem.py`, `energyinator/pipeline.py`)**: Added `xtb_version`, `opt_method`, `opt_basis`, `dft_grid_preset`, and `n_workers_used` to `calculation_recipe.json`, and passed the effective final energy level (`res.method`/`res.basis`) after `Opt // SP` refinement.
+
+### Fixed
+- **ORCA & Gaussian Keyword Mappings (`energyinator/export_chem.py`)**: Corrected method translations for `pbe`, `pbe0`, `wb97x-d`, `b3lyp`, `hf`, and `mp2` (preventing `pbe` from mapping to `PBE0` in ORCA and ensuring `wB97XD`/`PBEPBE`/`PBE1PBE`/`B3LYP` keywords in Gaussian).
+- **Post-`Opt // SP` Re-sorting & Frequency Selection (`energyinator/pipeline.py`)**: Re-sorted `unique_confs` by refined single-point energy before harmonic frequency calculations, and supported `freq_top_n <= 0` to run frequencies on all unique conformers.
+- **CLI Batch Mode Forwarding (`energyinator/cli.py`)**: Forwarded all v1.2 flags (`n_workers`, `dft_grid_preset`, `geom_maxiter`, `sp_refinement_method`, `sp_refinement_basis`, `enable_checkpoint`, `freq_top_n`) in `-f / --input-file` batch runs.
+
 ## [1.2.0] - 2026-12-27
 
 ### Added

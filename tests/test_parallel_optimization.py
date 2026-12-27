@@ -217,3 +217,19 @@ def test_scaling_report_generators():
     assert "\\begin{table}" in tex and "2.50$\\times$" in tex and "& - \\\\" in tex
     assert "nan" not in md.lower()
     assert "nan" not in tex.lower()
+
+
+def test_cli_freq_top_n_parsing(monkeypatch):
+    import sys
+    from energyinator import cli
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["energyinator", "CCCC", "--frequencies", "--freq-top-n", "0", "--sp-method", "wb97x-d", "--sp-basis", "def2-SVP"],
+    )
+    args = cli.parse_args()
+    assert args.frequencies is True
+    assert args.freq_top_n == 0
+    assert args.sp_method == "wb97x-d"
+    assert args.sp_basis == "def2-SVP"

@@ -88,12 +88,12 @@ def render_tab_thermo(res: CalculationResult):
         c_ens3.metric(
             label="Conformational Entropy S_conf",
             value=f"{s_conf:.2f} cal/(mol*K)" if s_conf is not None else "-",
-            help="Configurational entropy of mixing of the ensemble: S = -R * sum(p_i * ln(p_i))"
+            help="Conformational mixing entropy of the ensemble: S_conf = -R * sum(p_i * ln(p_i / g_i))"
         )
         c_ens4.metric(
-            label="Free Energy Stabilization (-T·S_conf)",
+            label="Entropic Term (-T·S_conf)",
             value=f"{g_conf:.3f} kcal/mol" if g_conf is not None else "-",
-            help=f"Gibbs free energy stabilization arising from conformational ensemble multiplicity at {calc_temp:.2f} K."
+            help=f"Entropic stabilization component of the conformational free energy at {calc_temp:.2f} K (full Delta G_conf = <Delta E> - T*S_conf)."
         )
     else:
         st.info(
