@@ -123,6 +123,8 @@ xtb --version
 
 ## Web GUI (Streamlit Molecular Studio)
 
+![Energyinator Streamlit Molecular Studio featuring 1,1'-binaphthyl in the Ketcher 2D editor and atom-indexed topology view](docs/images/gui_molecular_studio.jpg)
+
 Launch cross-platform from any terminal:
 ```bash
 energyinator-gui
