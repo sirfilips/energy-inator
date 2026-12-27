@@ -5,6 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
 [![ORCID](https://img.shields.io/badge/ORCID-0009--0007--5256--7323-A6CE39.svg)](https://orcid.org/0009-0007-5256-7323)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25699451.svg)](https://doi.org/10.5281/zenodo.25699451)
 
 **Hybrid 3-tier framework for conformational sampling, parallel semiempirical screening (GFN-xTB), and *ab initio* quantum chemistry (Psi4)**
 
@@ -229,6 +230,8 @@ If you use **Energyinator** in research, education, or publications, please cite
   title        = {Energyinator: Hybrid 3-Tier Framework for Conformational Sampling, Semiempirical Screening (GFN-xTB), and Quantum Chemistry (Psi4)},
   version      = {1.2.0},
   year         = {2026},
+  publisher    = {Zenodo},
+  doi          = {10.5281/zenodo.25699451},
   license      = {MIT},
   url          = {https://github.com/sirfilips/energy-inator}
 }
