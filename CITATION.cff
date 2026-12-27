@@ -4,6 +4,7 @@ type: software
 title: "Energyinator: Hybrid 3-Tier Framework for Conformational Sampling, Semiempirical Screening (GFN-xTB), and Quantum Chemistry (Psi4)"
 version: "1.2.1"
 date-released: "2026-12-28"
+doi: "10.5281/zenodo.25700752"
 license: MIT
 repository-code: "https://github.com/sirfilips/energy-inator"
 url: "https://github.com/sirfilips/energy-inator"
