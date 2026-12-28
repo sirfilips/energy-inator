@@ -56,5 +56,47 @@ jobs:
       - name: Install package in editable mode
         run: pip install --no-deps -e .
 
-      - name: Run pytest suite
-        run: pytest -v
+      - name: Run pytest suite with coverage
+        run: pytest -v --cov=energyinator --cov-report=term-missing --cov-report=xml
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-xml
+          path: coverage.xml
+          retention-days: 14
+
+  windows-unit:
+    name: Windows Offline Unit Tests
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install lightweight test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install rdkit numpy pandas psutil matplotlib openpyxl tqdm requests pytest pytest-cov
+          pip install --no-deps -e .
+
+      - name: Compile-check Python sources
+        run: python -m compileall -q app_gui.py Energyinator.py energyinator gui tests benchmarks
+
+      - name: Run offline unit tests on Windows
+        run: |
+          pytest -v `
+            tests/test_analysis.py `
+            tests/test_benchmark.py `
+            tests/test_compare_tools.py `
+            tests/test_conformers.py `
+            tests/test_ensemble_thermo.py `
+            tests/test_export_chem.py `
+            tests/test_extended_benchmark.py `
+            tests/test_geometry.py `
+            tests/test_scan.py
