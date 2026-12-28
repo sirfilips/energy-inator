@@ -113,6 +113,26 @@ conda activate .\.venv
 pip install --no-deps -e .
 ```
 
+### Docker (Linux / macOS / Windows / Servers)
+Run the full RDKit + GFN-xTB + Psi4 + Streamlit stack without local Conda setup:
+
+```bash
+# Start the Streamlit Molecular Studio on http://localhost:8501
+docker compose up -d
+
+# Or build and run manually
+docker build -t energyinator .
+docker run --rm -p 8501:8501 -v ./output:/app/output energyinator
+
+# Run CLI calculations with persistent outputs
+docker run --rm -v ./output:/app/output energyinator \
+  energyinator "CCCC" -n 30 -m b3lyp -b "6-31G(d)" -o /app/output
+
+# Run the benchmark suite inside Docker
+docker run --rm -v ./benchmarks/results:/app/benchmarks/results energyinator \
+  python -m benchmarks.run_all --preset quick
+```
+
 *(Optional)* Verify your installation:
 ```bash
 python -c "import psi4, rdkit, psutil, matplotlib; print('Psi4:', psi4.__version__, '| RDKit:', rdkit.__version__)"
@@ -211,6 +231,9 @@ energy-inator/
 ├── benchmarks/       # Literature conformational accuracy, 3-tier speedup, and parallel scaling suite + figure generator
 ├── tests/            # Automated pytest unit and integration suite
 ├── app_gui.py        # Streamlit entrypoint
+├── AGENTS.md         # Engineering and scientific invariants for AI coding agents
+├── Dockerfile        # Micromamba container image (RDKit + GFN-xTB + Psi4 + GUI)
+├── docker-compose.yml # Local/server Compose config for GUI and CLI profiles
 ├── environment.yml   # Conda / Mamba environment specification
 ├── pyproject.toml    # Package metadata, scripts, pytest & ruff configuration
 └── CITATION.cff      # Machine-readable citation metadata

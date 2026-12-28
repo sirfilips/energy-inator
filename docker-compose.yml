@@ -1,0 +1,34 @@
+services:
+  energyinator-gui:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: energyinator:local
+    container_name: energyinator-gui
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./output:/app/output
+    tmpfs:
+      - /tmp/psi4_scratch:size=2G
+    restart: unless-stopped
+    # Optional resource limits for shared servers (e.g., Proxmox / Docker hosts):
+    # cpus: "4.0"
+    # mem_limit: 8g
+
+  energyinator-cli:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: energyinator:local
+    profiles:
+      - cli
+    volumes:
+      - ./output:/app/output
+      - ./benchmarks/results:/app/benchmarks/results
+    tmpfs:
+      - /tmp/psi4_scratch:size=4G
+    command: ["energyinator", "--help"]
+    # Optional resource limits for server benchmark runs:
+    # cpus: "8.0"
+    # mem_limit: 10g
