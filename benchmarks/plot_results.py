@@ -4,6 +4,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import List
 
 import matplotlib
 matplotlib.use("Agg")
@@ -289,6 +290,68 @@ def plot_scaling(results_dir: Path, fig_dir: Path) -> None:
     print(f"[OK] Saved fig4_parallel_scaling.{{png,pdf}} to {fig_dir}")
 
 
+def plot_tool_comparison(results_dir: Path, fig_dir: Path) -> None:
+    """Generates Fig 5: Multi-software runtime and relative reference DFT energy comparison."""
+    cmp_file = results_dir / "comparison_results.json"
+    if not cmp_file.exists():
+        print(f"[SKIP] {cmp_file} not found.")
+        return
+
+    with open(cmp_file, "r", encoding="utf-8") as f:
+        data = json.load(f)
+
+    records = [r for r in data.get("results", []) if r.get("status") == "OK"]
+    if not records:
+        print("[SKIP] No OK comparison results to plot.")
+        return
+
+    mols: List[str] = []
+    tools: List[str] = []
+    for r in records:
+        if r["molecule_name"] not in mols:
+            mols.append(r["molecule_name"])
+        if r["tool_label"] not in tools:
+            tools.append(r["tool_label"])
+
+    x = np.arange(len(mols))
+    width = 0.78 / max(1, len(tools))
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.4, 4.5), dpi=300)
+
+    for idx, t_label in enumerate(tools):
+        offset = (idx - (len(tools) - 1) / 2.0) * width
+        times = []
+        deltas = []
+        for mol in mols:
+            match = next((r for r in records if r["molecule_name"] == mol and r["tool_label"] == t_label), None)
+            times.append(float(match["elapsed_s"]) if match and match.get("elapsed_s") is not None else 0.0)
+            de = match.get("delta_e_vs_best_kcalmol") if match else None
+            deltas.append(float(de) if de is not None else 0.0)
+        color = PALETTE[idx % len(PALETTE)]
+        ax1.bar(x + offset, times, width, label=t_label, color=color, alpha=0.92)
+        ax2.bar(x + offset, deltas, width, label=t_label, color=color, alpha=0.92)
+
+    ax1.set_xticks(x)
+    ax1.set_xticklabels(mols, rotation=15, ha="right", fontsize=9)
+    ax1.set_ylabel("Wall-clock time (s)", fontsize=10.5)
+    ax1.set_title("A. Total Runtime by Software", fontsize=11.5, fontweight="bold")
+    ax1.legend(fontsize=8.0, frameon=True)
+    ax1.grid(axis="y", alpha=0.25, linestyle=":")
+
+    ax2.axhline(0.5, linestyle="--", color="#dc2626", linewidth=1.1, label="0.5 kcal/mol threshold")
+    ax2.set_xticks(x)
+    ax2.set_xticklabels(mols, rotation=15, ha="right", fontsize=9)
+    ax2.set_ylabel("$\\Delta E_{\\mathrm{ref}}$ vs best minimum (kcal/mol)", fontsize=10.5)
+    ax2.set_title("B. Global Minimum Recovery (Apples-to-Apples DFT)", fontsize=11.5, fontweight="bold")
+    ax2.legend(fontsize=8.0, frameon=True)
+    ax2.grid(axis="y", alpha=0.25, linestyle=":")
+
+    fig.tight_layout()
+    for ext in ("png", "pdf"):
+        fig.savefig(fig_dir / f"fig5_tool_comparison.{ext}", dpi=300, bbox_inches="tight")
+    plt.close(fig)
+    print(f"[OK] Saved fig5_tool_comparison.{{png,pdf}} to {fig_dir}")
+
+
 def generate_all_figures(results_dir: str) -> None:
     rdir = Path(results_dir)
     fig_dir = rdir / "figures"
@@ -297,6 +360,7 @@ def generate_all_figures(results_dir: str) -> None:
     plot_speedup(rdir, fig_dir)
     plot_ring_inversions(fig_dir)
     plot_scaling(rdir, fig_dir)
+    plot_tool_comparison(rdir, fig_dir)
 
 
 def main():
