@@ -323,15 +323,28 @@ def run_energyinator_adapter(
     memory: str,
     dft_grid_preset: str,
     seed: int = 42,
+    work_dir: Optional[Path] = None,
 ) -> Dict[str, Any]:
-    """Runs an Energyinator pipeline variant inside an isolated temporary directory."""
+    """Runs an Energyinator pipeline variant with optional persistent conformer checkpointing."""
+    from contextlib import nullcontext
     from energyinator.config import CalculationConfig
     from energyinator.pipeline import run_pipeline
 
     use_xtb = variant in ("energyinator_3tier", "energyinator_3tier_sp")
     use_sp = variant == "energyinator_3tier_sp"
+    use_persistent = work_dir is not None
 
-    with tempfile.TemporaryDirectory(prefix=f"cmp_{variant}_{mol_spec['id']}_") as td:
+    if use_persistent:
+        work_dir = Path(work_dir)
+        work_dir.mkdir(parents=True, exist_ok=True)
+        ckpt_sub = work_dir / "checkpoints"
+        had_prior_ckpts = ckpt_sub.is_dir() and any(ckpt_sub.glob("*.json"))
+        ctx = nullcontext(str(work_dir))
+    else:
+        had_prior_ckpts = False
+        ctx = tempfile.TemporaryDirectory(prefix=f"cmp_{variant}_{mol_spec['id']}_")
+
+    with ctx as td:
         cfg = CalculationConfig(
             smiles=mol_spec["smiles"],
             n_conformers=int(pcfg["n_conformers"]),
@@ -353,7 +366,7 @@ def run_energyinator_adapter(
             n_workers=workers,
             dft_grid_preset=dft_grid_preset,
             psi4_memory=memory,
-            enable_checkpoint=False,
+            enable_checkpoint=use_persistent,
             random_seed=int(seed),
             allow_method_fallback=False,
             output_dir=td,
@@ -373,6 +386,7 @@ def run_energyinator_adapter(
                 "status": "OK",
                 "elapsed_s": elapsed_s,
                 "peak_ram_mb": peak_ram_mb,
+                "resumed_partial": bool(had_prior_ckpts),
                 "n_confs_generated": int(res.total_generated),
                 "n_confs_within_3kcal": count_conformers_within_window(energies, 3.0),
                 "native_energy_hartree": float(res.min_energy_hartree) if res.min_energy_hartree is not None else None,
@@ -387,6 +401,7 @@ def run_energyinator_adapter(
                 "status": "ERROR",
                 "elapsed_s": round(time.perf_counter() - t0, 2),
                 "peak_ram_mb": round(max(peak_before_mb, _sample_tree_rss_mb(os.getpid())), 1),
+                "resumed_partial": bool(had_prior_ckpts),
                 "n_confs_generated": None,
                 "n_confs_within_3kcal": None,
                 "native_energy_hartree": None,
@@ -653,6 +668,7 @@ def run_comparison_benchmark(
     skip_ref_eval: bool = False,
     seed: int = 42,
     force: bool = False,
+    reuse_ok_checkpoints: bool = False,
 ) -> pd.DataFrame:
     """Runs the resumable multi-software comparison benchmark."""
     topo = detect_cpu_topology()
@@ -697,6 +713,7 @@ def run_comparison_benchmark(
             })
             ckpt_file = ckpt_dir / f"{mol_spec['id']}__{tool_name}.json"
 
+            expected_ref_level = None if skip_ref_eval else f"{eff_ref_method}/{eff_ref_basis}"
             if ckpt_file.exists() and not force:
                 with open(ckpt_file, "r", encoding="utf-8") as f:
                     cached = json.load(f)
@@ -704,6 +721,20 @@ def run_comparison_benchmark(
                     print(
                         f"[CACHE] {mol_spec['name']:<12} | {TOOL_LABELS[tool_name]:<28} | "
                         f"{cached['status']:<12} | {cached['elapsed_s']:6.1f}s"
+                    )
+                    raw_records.append(cached)
+                    continue
+                if (
+                    reuse_ok_checkpoints
+                    and cached.get("status") == "OK"
+                    and cached.get("molecule_id") == mol_spec["id"]
+                    and cached.get("tool") == tool_name
+                    and cached.get("ref_dft_level") == expected_ref_level
+                ):
+                    orig_meta = f"w={cached.get('workers_used')}, mem={cached.get('memory_budget')}"
+                    print(
+                        f"[CACHE*] {mol_spec['name']:<11} | {TOOL_LABELS[tool_name]:<28} | "
+                        f"{cached['status']:<12} | {cached['elapsed_s']:6.1f}s ({orig_meta})"
                     )
                     raw_records.append(cached)
                     continue
@@ -718,6 +749,7 @@ def run_comparison_benchmark(
                     timeout_s=eff_timeout,
                 )
             else:
+                work_dir = ckpt_dir / "energyinator_work" / f"{mol_spec['id']}__{tool_name}"
                 res = run_energyinator_adapter(
                     mol_spec=mol_spec,
                     variant=tool_name,
@@ -727,6 +759,7 @@ def run_comparison_benchmark(
                     memory=memory,
                     dft_grid_preset=dft_grid_preset,
                     seed=seed,
+                    work_dir=work_dir,
                 )
 
             ref_energy: Optional[float] = None
@@ -750,8 +783,11 @@ def run_comparison_benchmark(
                 "molecule_name": mol_spec["name"],
                 "smiles": mol_spec["smiles"],
                 "n_rotors": mol_spec["n_rotors"],
+                "threads_used": eff_threads,
+                "workers_used": workers,
+                "memory_budget": memory,
                 **res,
-                "ref_dft_level": None if skip_ref_eval else f"{eff_ref_method}/{eff_ref_basis}",
+                "ref_dft_level": expected_ref_level,
                 "ref_dft_energy_hartree": ref_energy,
             }
             with open(ckpt_file, "w", encoding="utf-8") as f:
@@ -819,6 +855,11 @@ def main() -> int:
     parser.add_argument("--skip-ref-eval", action="store_true")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--force", action="store_true")
+    parser.add_argument(
+        "--reuse-ok-checkpoints",
+        action="store_true",
+        help="Reuse existing OK checkpoints for matching molecule, tool, and reference DFT level even if workers/memory changed.",
+    )
     args = parser.parse_args()
 
     tool_list = [t.strip() for t in args.tools.split(",") if t.strip()]
@@ -839,6 +880,7 @@ def main() -> int:
         skip_ref_eval=args.skip_ref_eval,
         seed=args.seed,
         force=args.force,
+        reuse_ok_checkpoints=args.reuse_ok_checkpoints,
     )
     return 0
 

@@ -187,3 +187,127 @@ def test_compute_relative_comparison_metrics_and_reports():
     assert "0.500" in md
     assert "TIMEOUT" in md
     assert "\\begin{table}" in tex
+
+
+def test_reuse_ok_checkpoints_and_reject_failed_or_mismatched(tmp_path, monkeypatch):
+    import json
+
+    ckpt_dir = tmp_path / "checkpoints" / "comparison"
+    ckpt_dir.mkdir(parents=True)
+
+    # 1. Valid OK checkpoint from a previous worker/memory config
+    (ckpt_dir / "n_pentane__crest_gfn2.json").write_text(json.dumps({
+        "config_signature": "old_sig_1",
+        "molecule_id": "n_pentane",
+        "molecule_name": "n-Pentane",
+        "smiles": "CCCCC",
+        "n_rotors": 2,
+        "tool": "crest_gfn2",
+        "tool_label": "CREST (GFN2-xTB)",
+        "tool_version": "3.0.2",
+        "status": "OK",
+        "elapsed_s": 100.0,
+        "peak_ram_mb": 30.0,
+        "n_confs_generated": 4,
+        "n_confs_within_3kcal": 4,
+        "native_energy_hartree": -16.8,
+        "ref_dft_level": "b3lyp/3-21G",
+        "ref_dft_energy_hartree": -196.7,
+        "best_xyz": None,
+        "workers_used": 4,
+        "memory_budget": "6 GB",
+        "error_message": None,
+    }), encoding="utf-8")
+
+    # 2. Failed checkpoint (must NOT be reused)
+    (ckpt_dir / "n_hexane__crest_gfn2.json").write_text(json.dumps({
+        "config_signature": "old_sig_2",
+        "molecule_id": "n_hexane",
+        "molecule_name": "n-Hexane",
+        "smiles": "CCCCCC",
+        "n_rotors": 3,
+        "tool": "crest_gfn2",
+        "tool_label": "CREST (GFN2-xTB)",
+        "tool_version": "3.0.2",
+        "status": "OOM_KILLED",
+        "elapsed_s": 50.0,
+        "peak_ram_mb": 8000.0,
+        "ref_dft_level": "b3lyp/3-21G",
+        "best_xyz": None,
+    }), encoding="utf-8")
+
+    # 3. Mismatched ref_dft_level checkpoint (must NOT be reused)
+    (ckpt_dir / "n_pentane__energyinator_3tier.json").write_text(json.dumps({
+        "config_signature": "old_sig_3",
+        "molecule_id": "n_pentane",
+        "molecule_name": "n-Pentane",
+        "smiles": "CCCCC",
+        "n_rotors": 2,
+        "tool": "energyinator_3tier",
+        "tool_label": "Energyinator (3-Tier)",
+        "status": "OK",
+        "elapsed_s": 90.0,
+        "peak_ram_mb": 400.0,
+        "ref_dft_level": "wb97x-d/def2-SVP",
+        "best_xyz": None,
+    }), encoding="utf-8")
+
+    called = []
+
+    def fake_crest(mol_spec, **kwargs):
+        called.append(("crest", mol_spec["id"]))
+        return {
+            "tool": "crest_gfn2",
+            "tool_label": "CREST (GFN2-xTB)",
+            "tool_version": "3.0.2",
+            "status": "OK",
+            "elapsed_s": 12.0,
+            "peak_ram_mb": 32.0,
+            "n_confs_generated": 5,
+            "n_confs_within_3kcal": 5,
+            "native_energy_hartree": -19.9,
+            "best_xyz": None,
+            "error_message": None,
+        }
+
+    def fake_en(mol_spec, variant, **kwargs):
+        called.append((variant, mol_spec["id"]))
+        assert kwargs.get("work_dir") is not None
+        return {
+            "tool": variant,
+            "tool_label": ct.TOOL_LABELS[variant],
+            "tool_version": "1.2.1",
+            "status": "OK",
+            "elapsed_s": 15.0,
+            "peak_ram_mb": 300.0,
+            "resumed_partial": False,
+            "n_confs_generated": 4,
+            "n_confs_within_3kcal": 4,
+            "native_energy_hartree": -196.7,
+            "best_xyz": None,
+            "error_message": None,
+        }
+
+    monkeypatch.setattr(ct, "run_crest_adapter", fake_crest)
+    monkeypatch.setattr(ct, "run_energyinator_adapter", fake_en)
+
+    df = ct.run_comparison_benchmark(
+        preset="quick",
+        tools=["crest_gfn2", "energyinator_3tier"],
+        subset=["n_pentane", "n_hexane"],
+        output_dir=str(tmp_path),
+        threads=4,
+        workers=2,
+        memory="4 GB",
+        reuse_ok_checkpoints=True,
+    )
+    assert ("crest", "n_pentane") not in called  # reused OK checkpoint
+    assert ("crest", "n_hexane") in called  # re-ran OOM_KILLED
+    assert ("energyinator_3tier", "n_pentane") in called  # re-ran mismatched ref_dft_level
+    assert ("energyinator_3tier", "n_hexane") in called  # new run
+    assert len(df) == 4
+    row_cached = df[(df["molecule_id"] == "n_pentane") & (df["tool"] == "crest_gfn2")].iloc[0]
+    assert row_cached["workers_used"] == 4
+    row_new = df[(df["molecule_id"] == "n_hexane") & (df["tool"] == "energyinator_3tier")].iloc[0]
+    assert row_new["workers_used"] == 2
+    assert row_new["memory_budget"] == "4 GB"

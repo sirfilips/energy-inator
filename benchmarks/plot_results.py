@@ -317,6 +317,7 @@ def plot_tool_comparison(results_dir: Path, fig_dir: Path) -> None:
     width = 0.78 / max(1, len(tools))
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.4, 4.5), dpi=300)
 
+    max_delta = 0.0
     for idx, t_label in enumerate(tools):
         offset = (idx - (len(tools) - 1) / 2.0) * width
         times = []
@@ -326,9 +327,21 @@ def plot_tool_comparison(results_dir: Path, fig_dir: Path) -> None:
             times.append(float(match["elapsed_s"]) if match and match.get("elapsed_s") is not None else 0.0)
             de = match.get("delta_e_vs_best_kcalmol") if match else None
             deltas.append(float(de) if de is not None else 0.0)
+        if deltas:
+            max_delta = max(max_delta, max(deltas))
         color = PALETTE[idx % len(PALETTE)]
         ax1.bar(x + offset, times, width, label=t_label, color=color, alpha=0.92)
-        ax2.bar(x + offset, deltas, width, label=t_label, color=color, alpha=0.92)
+        b2 = ax2.bar(x + offset, deltas, width, label=t_label, color=color, alpha=0.92)
+        for bar, val in zip(b2, deltas):
+            ax2.text(
+                bar.get_x() + bar.get_width() / 2.0,
+                val + max(0.015, max_delta * 0.025),
+                f"{val:.3f}",
+                ha="center",
+                va="bottom",
+                fontsize=7.3,
+                color="#0f172a",
+            )
 
     ax1.set_xticks(x)
     ax1.set_xticklabels(mols, rotation=15, ha="right", fontsize=9)
@@ -338,6 +351,7 @@ def plot_tool_comparison(results_dir: Path, fig_dir: Path) -> None:
     ax1.grid(axis="y", alpha=0.25, linestyle=":")
 
     ax2.axhline(0.5, linestyle="--", color="#dc2626", linewidth=1.1, label="0.5 kcal/mol threshold")
+    ax2.set_ylim(0, max(0.6, max_delta * 1.18))
     ax2.set_xticks(x)
     ax2.set_xticklabels(mols, rotation=15, ha="right", fontsize=9)
     ax2.set_ylabel("$\\Delta E_{\\mathrm{ref}}$ vs best minimum (kcal/mol)", fontsize=10.5)
