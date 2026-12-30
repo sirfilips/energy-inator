@@ -212,7 +212,7 @@ def test_opt_sp_resort_composite_gibbs_and_freq_top_n(monkeypatch, freq_top_n):
         orca_txt = open(os.path.join(tmpdir, "orca_min_energy.inp"), "r", encoding="utf-8").read()
         gau_txt = open(os.path.join(tmpdir, "gaussian_min_energy.gjf"), "r", encoding="utf-8").read()
         assert "wB97X-D3 def2-SVP" in orca_txt
-        assert "wB97XD/def2-SVP" in gau_txt
+        assert "wB97XD/Def2SVP" in gau_txt
 
 
 def test_pipeline_charged_radical_and_solvent_end_to_end():
@@ -365,3 +365,35 @@ def test_opt_sp_partial_failure_excludes_unrefined_conformer(monkeypatch):
         assert all(c.dft_energy_hartree == pytest.approx(-100.50) for c in res.conformers)
         # Scratch directory must be cleaned up on pipeline exit
         assert not os.path.exists(os.path.join(tmpdir, "scratch"))
+
+
+def test_pipeline_opt_gas_sp_solvent(monkeypatch):
+    """Native Opt(gas) // SP(IEFPCM) passes solvent=None to opt and sp_solvent to sp_refine."""
+    seen_solvents = {"opt": [], "sp_refine": []}
+
+    def fake_batch(tasks, on_complete, **kwargs):
+        for task in tasks:
+            tkw = task["kwargs"]
+            cid = tkw["conf_id"]
+            if tkw.get("sp_only"):
+                seen_solvents["sp_refine"].append(tkw.get("solvent"))
+                on_complete(task["index"], _make_fake_result(tkw["xyz_block"], cid, -100.5, method_used="wb97x-d"))
+            else:
+                seen_solvents["opt"].append(tkw.get("solvent"))
+                on_complete(task["index"], _make_fake_result(tkw["xyz_block"], cid, -100.0, method_used="b3lyp"))
+
+    monkeypatch.setattr("energyinator.pipeline.run_psi4_batch", fake_batch)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        res = _run_search_pipeline(CalculationConfig(
+            smiles="ClCCCl", n_conformers=3, rmsd_threshold=0.2, post_dft_rmsd=0.0,
+            force_field="mmff94", psi4_method="b3lyp", psi4_basis="6-31G(d)",
+            solvent=None,
+            sp_refinement_method="wb97x-d", sp_refinement_basis="def2-SVP",
+            sp_solvent="water",
+            enable_checkpoint=False, random_seed=42, output_dir=tmpdir,
+        ))
+        assert seen_solvents["opt"] and all(s is None for s in seen_solvents["opt"])
+        assert seen_solvents["sp_refine"] and all(s == "water" for s in seen_solvents["sp_refine"])
+        assert res.solvent == "water"
+        assert res.opt_solvent is None
+        assert res.sp_solvent == "water"

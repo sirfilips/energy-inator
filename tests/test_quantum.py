@@ -106,7 +106,10 @@ def test_run_psi4_open_shell_radical():
         assert res["energy_hartree"] < -38.0
         assert res["homo_ev"] is not None
         assert res["lumo_ev"] is not None
-        assert res["gap_ev"] is not None and res["gap_ev"] > 0.0
+        assert res["gap_ev"] is not None
+        assert res["spin_s2_ideal"] == 0.75
+        assert res["spin_s2"] is not None
+        assert 0.74 <= res["spin_s2"] <= 0.85 and res["gap_ev"] > 0.0
     finally:
         close_psi4()
 

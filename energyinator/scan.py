@@ -1,5 +1,6 @@
 """1D and 2D Dihedral Potential Energy Surface (PES) Scanner for conformational analysis."""
 
+import logging
 import math
 import numpy as np
 from typing import List, Dict, Any, Tuple, Optional
@@ -12,6 +13,8 @@ from energyinator.geometry import (
     mol_from_smiles_and_xyz,
 )
 from energyinator.quantum import run_psi4_calculation
+
+logger = logging.getLogger("energyinator")
 
 
 def run_dihedral_scan(
@@ -79,6 +82,11 @@ def run_dihedral_scan(
             xyz_list.append(Chem.MolToXYZBlock(mol_step))
 
         elif eng == "psi4":
+            if relaxed:
+                logger.warning(
+                    "Psi4 dihedral scans currently evaluate rigid single-point energies (sp_only=True); "
+                    "reporting relaxed=False."
+                )
             current_xyz = Chem.MolToXYZBlock(mol_step)
             xyz_list.append(current_xyz)
             calc_out = run_psi4_calculation(
@@ -115,6 +123,7 @@ def run_dihedral_scan(
     max_barrier = float(np.max(raw_energies[valid_mask]) - min_val)
     min_angle = angles[min_idx]
 
+    effective_relaxed = False if eng == "psi4" else bool(relaxed)
     return {
         "angles": angles,
         "energies_raw": [float(e) if not np.isnan(e) else None for e in raw_energies],
@@ -125,7 +134,7 @@ def run_dihedral_scan(
         "max_barrier_kcalmol": max_barrier,
         "atom_names": (a1, a2, a3, a4),
         "engine": engine,
-        "relaxed": relaxed
+        "relaxed": effective_relaxed
     }
 
 

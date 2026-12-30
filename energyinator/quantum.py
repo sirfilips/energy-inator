@@ -8,7 +8,7 @@ try:
     import psi4
 except ImportError:
     psi4 = None
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, Tuple
 
 from energyinator.constants import (
     HARTREE_TO_KCALMOL,
@@ -149,12 +149,16 @@ def _is_missing_dftd3_error(err: Exception) -> bool:
     return ("dftd3" in msg) or ("s-dftd3" in msg) or ("empirical dispersion" in msg)
 
 
-def configure_solvent_pcm(solvent: Optional[str]):
-    """Configures implicit solvent model (IEFPCM) in Psi4 if requested."""
+def configure_solvent_pcm(solvent: Optional[str]) -> Tuple[bool, bool]:
+    """Configures implicit solvent model (IEFPCM) in Psi4 if requested.
+
+    Returns:
+        Tuple[bool, bool]: ``(pcm_active, pcm_failed)``.
+    """
     _require_psi4()
     if not solvent or solvent.strip().lower() in ["none", "gas", "vacuum", ""]:
         psi4.set_options({"pcm": False})
-        return
+        return False, False
 
     solv_clean = solvent.strip().lower()
     solv_name = SOLVENT_MAP.get(solv_clean, solvent.strip().capitalize())
@@ -174,9 +178,11 @@ Cavity {{
         psi4.set_options({"pcm": True, "pcm_scf_type": "total"})
         psi4.pcm_helper(pcm_spec)
         logger.info(f"Implicit solvation model IEFPCM configured successfully for: {solv_name}")
+        return True, False
     except Exception as e:
-        logger.warning(f"Unable to initialize PCM for solvent '{solvent}': {e}. Continuing in gas phase.")
+        logger.error(f"Unable to initialize PCM for solvent '{solvent}': {e}. Continuing in gas phase.")
         psi4.set_options({"pcm": False})
+        return False, True
 
 
 def _extract_frontier_orbitals_ev(wfn, multiplicity: int):
@@ -196,15 +202,48 @@ def _extract_frontier_orbitals_ev(wfn, multiplicity: int):
         try:
             eps_b = wfn.epsilon_b()
             nbeta = wfn.nbeta()
-            if eps_b is not None and nbeta > 0 and eps_b.dim() > nbeta:
-                homo_b = float(eps_b.get(nbeta - 1) * HARTREE_TO_EV)
-                lumo_b = float(eps_b.get(nbeta) * HARTREE_TO_EV)
-                homo_ev = max(homo_a, homo_b)
-                lumo_ev = min(lumo_a, lumo_b)
+            if eps_b is not None:
+                if nbeta > 0 and eps_b.dim() > nbeta - 1:
+                    homo_b = float(eps_b.get(nbeta - 1) * HARTREE_TO_EV)
+                    homo_ev = max(homo_a, homo_b)
+                if eps_b.dim() > nbeta:
+                    lumo_b = float(eps_b.get(nbeta) * HARTREE_TO_EV)
+                    lumo_ev = min(lumo_a, lumo_b)
         except Exception as err:
             logger.debug(f"Beta orbital energies unavailable; using alpha orbitals: {err}")
 
     return homo_ev, lumo_ev, float(lumo_ev - homo_ev)
+
+
+def _compute_uhf_spin_s2(wfn, spin_s2_ideal: float) -> Optional[float]:
+    """Computes <S^2> for an open-shell UHF/UKS wavefunction (variable lookup + exact analytic fallback)."""
+    if wfn is None:
+        return None
+    for var_name in ("SCF <S^2>", "CURRENT <S^2>", "<S^2>"):
+        try:
+            if hasattr(wfn, "has_scalar_variable") and wfn.has_scalar_variable(var_name):
+                return round(float(wfn.scalar_variable(var_name)), 6)
+            if psi4.core.has_variable(var_name):
+                return round(float(psi4.core.variable(var_name)), 6)
+        except Exception:
+            continue
+    try:
+        nalpha = int(wfn.nalpha())
+        nbeta = int(wfn.nbeta())
+        if nbeta <= 0:
+            return round(float(spin_s2_ideal), 6)
+        if nalpha <= 0:
+            return None
+        s_mat = np.asarray(wfn.S())
+        ca_occ = np.asarray(wfn.Ca_subset("AO", "OCC"))
+        cb_occ = np.asarray(wfn.Cb_subset("AO", "OCC"))
+        ov = ca_occ.T @ s_mat @ cb_occ
+        sz = (nalpha - nbeta) / 2.0
+        s2_val = sz * (sz + 1.0) + nbeta - float(np.sum(ov * ov))
+        return round(float(s2_val), 6)
+    except Exception as s2_err:
+        logger.debug(f"Could not compute analytic <S^2>: {s2_err}")
+        return None
 
 
 def run_psi4_calculation(
@@ -273,20 +312,22 @@ def run_psi4_calculation(
             "dft_spherical_points": grid_opts["dft_spherical_points"],
             "dft_pruning_scheme": grid_opts["dft_pruning_scheme"],
         }
+        requested_method = method.lower().strip()
+        if "mp2" in requested_method:
+            psi4_opts["freeze_core"] = True
         if not sp_only:
             psi4_opts["g_convergence"] = grid_opts["g_convergence"]
         psi4.set_options(psi4_opts)
 
         # Configure solvent if specified
-        configure_solvent_pcm(solvent)
-        if solvent and solvent.strip().lower() not in ("none", "gas", "vacuum", "") and not sp_only:
+        pcm_active, pcm_failed = configure_solvent_pcm(solvent)
+        if pcm_active and not sp_only:
             logger.warning(
                 "Psi4 IEFPCM does not support analytic gradients; geometry optimization will use finite differences. "
-                "Consider optimizing in gas phase and applying implicit solvation in the SP refinement stage."
+                "Consider optimizing in gas phase and applying implicit solvation in the SP refinement stage (--sp-solvent)."
             )
 
         # Execute calculation
-        requested_method = method.lower().strip()
         effective_method = requested_method
         method_fallback_occurred = False
         wfn = None
@@ -427,18 +468,34 @@ def run_psi4_calculation(
             except Exception as freq_err:
                 logger.warning(f"Frequency calculation failed for conformer {conf_id}: {freq_err}")
 
-        # Extract electronic properties (Dipole, HOMO, LUMO, Gap)
+        # Extract electronic properties (Dipole, HOMO, LUMO, Gap, open-shell <S^2>)
         dipole_debye = None
         homo_ev = None
         lumo_ev = None
         gap_ev = None
+        spin_s2 = None
+        s_val = (max(1, int(multiplicity)) - 1) / 2.0
+        spin_s2_ideal = float(s_val * (s_val + 1.0))
         try:
             if psi4.core.has_variable("CURRENT DIPOLE"):
                 dip_vec = psi4.core.variable("CURRENT DIPOLE")
                 dipole_debye = float(np.linalg.norm(dip_vec) * AU_TO_DEBYE)
+                if charge != 0:
+                    logger.info(
+                        f"Conformer {conf_id} is charged (q={charge:+d}): dipole moment "
+                        f"({dipole_debye:.2f} D) is origin-dependent (evaluated at Psi4 center of mass)."
+                    )
 
             if wfn is not None:
                 homo_ev, lumo_ev, gap_ev = _extract_frontier_orbitals_ev(wfn, multiplicity)
+
+            if multiplicity > 1:
+                spin_s2 = _compute_uhf_spin_s2(wfn, spin_s2_ideal)
+                if spin_s2 is not None and abs(spin_s2 - spin_s2_ideal) > 0.10:
+                    logger.warning(
+                        f"Spin contamination detected for conformer {conf_id}: "
+                        f"<S^2> = {spin_s2:.4f} (ideal S(S+1) = {spin_s2_ideal:.4f})."
+                    )
         except Exception as prop_err:
             logger.debug(f"Electronic properties could not be computed for conf {conf_id}: {prop_err}")
 
@@ -461,10 +518,13 @@ def run_psi4_calculation(
             "requested_method": requested_method,
             "method_used": effective_method,
             "method_fallback_occurred": method_fallback_occurred,
+            "solvent_fallback_occurred": pcm_failed,
             "dipole_debye": dipole_debye,
             "homo_ev": homo_ev,
             "lumo_ev": lumo_ev,
-            "gap_ev": gap_ev
+            "gap_ev": gap_ev,
+            "spin_s2": spin_s2,
+            "spin_s2_ideal": spin_s2_ideal,
         }
 
     except Exception as e:
@@ -508,10 +568,20 @@ def generate_orbital_cube(
             psi4.core.clean_options()
         except Exception:
             pass
-        psi4.set_options({
+        bal_grid = DFT_GRID_PRESETS["balanced"]
+        cube_opts: Dict[str, Any] = {
             "basis": basis,
             "reference": "uhf" if multiplicity > 1 else "rhf",
-        })
+            "scf_type": "df",
+            "soscf": True,
+            "maxiter": 100,
+            "dft_radial_points": bal_grid["dft_radial_points"],
+            "dft_spherical_points": bal_grid["dft_spherical_points"],
+            "dft_pruning_scheme": bal_grid["dft_pruning_scheme"],
+        }
+        if "mp2" in method.lower().strip():
+            cube_opts["freeze_core"] = True
+        psi4.set_options(cube_opts)
         configure_solvent_pcm(solvent)
 
         requested_method = method.lower().strip()

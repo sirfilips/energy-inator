@@ -145,6 +145,12 @@ def parse_args():
         help="Implicit solvent (PCM model, e.g., water, chloroform, dmso, methanol, toluene)."
     )
     parser.add_argument(
+        "--sp-solvent",
+        type=str,
+        default=None,
+        help="Optional implicit solvent override for Opt // SP refinement (enables gas-phase Opt // IEFPCM SP)."
+    )
+    parser.add_argument(
         "--frequencies",
         action="store_true",
         help="Compute vibrational frequencies and thermal corrections (Gibbs, ZPVE, Entropy) on the ground state."
@@ -358,6 +364,7 @@ def main():
             enable_checkpoint=not args.no_checkpoint,
             sp_only=args.sp_only,
             solvent=args.solvent,
+            sp_solvent=args.sp_solvent,
             calc_frequencies=args.frequencies,
             charge=args.charge,
             multiplicity=args.multiplicity,
@@ -410,6 +417,7 @@ def main():
                 enable_checkpoint=not args.no_checkpoint,
                 sp_only=args.sp_only,
                 solvent=args.solvent,
+                sp_solvent=args.sp_solvent,
                 calc_frequencies=args.frequencies,
                 freq_top_n=args.freq_top_n,
                 charge=args.charge,
@@ -459,6 +467,7 @@ def main():
         enable_checkpoint=not args.no_checkpoint,
         sp_only=args.sp_only,
         solvent=args.solvent,
+        sp_solvent=args.sp_solvent,
         calc_frequencies=args.frequencies,
         freq_top_n=args.freq_top_n,
         charge=args.charge,

@@ -53,7 +53,7 @@ BENCHMARK_SYSTEMS = {
         "conformation_b": "Anti (O-C-C-O dihedral ~ 180°, open chain without intramolecular hydrogen bond)",
         "reference_delta_e_kcalmol": 1.95,  # Anti is ~1.95 kcal/mol higher than Gauche in gas phase
         "reference_level": "CCSD(T)/aug-cc-pVTZ // MW Spectroscopy",
-        "citation": "Howard & Jardon, J. Phys. Chem. A 1998, 102, 6084–6089; Freeman et al., J. Mol. Struct. 2001",
+        "citation": "Howard, Jørgensen & Kjaergaard, J. Am. Chem. Soc. 2005, 127, 17096–17103",
         "scientific_significance": "Tests whether the quantum method / force field accurately captures weak intramolecular hydrogen bonds.",
         "tolerance_kcalmol": 0.60,
         "smarts_dihedral": "OCCO",
@@ -68,7 +68,7 @@ BENCHMARK_SYSTEMS = {
         "conformation_b": "Twist-Boat (flexible higher-energy secondary minimum)",
         "reference_delta_e_kcalmol": 5.50,  # Twist-boat is ~5.50 kcal/mol higher than Chair
         "reference_level": "Experimental Gas-Phase / CBS-Q",
-        "citation": "Squillacote et al., J. Am. Chem. Soc. 1975, 97, 3299–3300; NIST Chemistry WebBook",
+        "citation": "Squillacote et al., J. Am. Chem. Soc. 1975, 97, 3244–3246; NIST Chemistry WebBook",
         "scientific_significance": "Quantifies accuracy in estimating ring strain and 1,3-diaxial steric interactions.",
         "tolerance_kcalmol": 1.20,
         "smarts_dihedral": None,

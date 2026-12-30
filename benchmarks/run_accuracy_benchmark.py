@@ -312,7 +312,7 @@ def generate_accuracy_markdown(df_results: pd.DataFrame, df_summary: pd.DataFram
     """Generates a publication-ready Markdown report for the accuracy benchmark."""
     lines = [
         f"# Extended Conformational Accuracy Benchmark ({preset.upper()} preset)",
-        f"**Date:** {timestamp} &bull; **Reference Standard:** CCSD(T)/CBS (Literature)  ",
+        f"**Date:** {timestamp} &bull; **Reference Standard:** Curated High-Level Literature References  ",
         "",
         "## 1. Summary Metrics by Method",
         "",
@@ -348,7 +348,7 @@ def generate_accuracy_latex(df_summary: pd.DataFrame, preset: str) -> str:
     lines = [
         "\\begin{table}[htbp]",
         "\\centering",
-        f"\\caption{{Conformational accuracy benchmark ({preset} preset) against CCSD(T)/CBS literature references (energies in kcal/mol).}}",
+        f"\\caption{{Conformational accuracy benchmark ({preset} preset) against curated high-level literature references (energies in kcal/mol).}}",
         "\\label{tab:accuracy_benchmark}",
         "\\begin{tabular}{lccccccc}",
         "\\toprule",

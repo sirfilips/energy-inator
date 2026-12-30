@@ -253,5 +253,7 @@ def test_overhead_aware_scheduling_and_worker_profile():
     # Heavy stages (SP refinement, freq, def2-SVP, TZ, MP2) request >=1536 MB & >=2 tpw on >=4 cores
     min_mb, tpw = recommend_psi4_worker_profile("sp_refine", "def2-SVP", "wb97x-d", total_threads=6)
     assert min_mb == 1536 and tpw == 2
+    min_mb_diff, tpw_diff = recommend_psi4_worker_profile("opt", "6-311+G(d,p)", "b3lyp", total_threads=6)
+    assert min_mb_diff == 1536 and tpw_diff == 2
     min_mb_opt, tpw_opt = recommend_psi4_worker_profile("opt", "6-31G(d)", "b3lyp", total_threads=6)
     assert min_mb_opt == 1024 and tpw_opt == 1

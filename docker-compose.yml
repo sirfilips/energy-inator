@@ -9,8 +9,9 @@ services:
       - "8501:8501"
     volumes:
       - ./output:/app/output
-    tmpfs:
-      - /tmp/psi4_scratch:size=2G
+    environment:
+      - PSI_SCRATCH=/var/tmp/psi4_scratch
+      - TMPDIR=/var/tmp
     restart: unless-stopped
     # Optional resource limits for shared servers (e.g., Proxmox / Docker hosts):
     # cpus: "4.0"
@@ -26,8 +27,9 @@ services:
     volumes:
       - ./output:/app/output
       - ./benchmarks/results:/app/benchmarks/results
-    tmpfs:
-      - /tmp/psi4_scratch:size=4G
+    environment:
+      - PSI_SCRATCH=/var/tmp/psi4_scratch
+      - TMPDIR=/var/tmp
     command: ["energyinator", "--help"]
     # Optional resource limits for server benchmark runs:
     # cpus: "8.0"

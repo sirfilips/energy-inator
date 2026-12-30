@@ -90,6 +90,9 @@ def test_generate_run_recipe():
     assert "rdkit_version" in recipe["platform"]
     assert "xtb_version" in recipe["platform"]
     assert "opt_method" in recipe["computational_parameters"]
+    assert "opt_solvent" in recipe["computational_parameters"]
+    assert "sp_solvent" in recipe["computational_parameters"]
+    assert "conformational_entropy_term_kcalmol" in recipe["ensemble_results_summary"]
     assert "dft_grid_preset" in recipe["computational_parameters"]
     assert "n_workers_used" in recipe["computational_parameters"]
 
@@ -104,8 +107,21 @@ def test_orca_and_gaussian_method_mappings():
     orca_pbe0 = generate_orca_input(conf=c, method="pbe0", basis="def2-SVP")
     assert "! PBE0 D3BJ def2-SVP" in orca_pbe0
 
+    orca_mp2 = generate_orca_input(conf=c, method="mp2", basis="def2-SVP")
+    assert "! RI-MP2 def2-SVP AutoAux" in orca_mp2
+
     gau_wb = generate_gaussian_input(conf=c, method="wb97x-d", basis="def2-SVP")
-    assert "#p wB97XD/def2-SVP" in gau_wb
+    assert "#p wB97XD/Def2SVP" in gau_wb
+
+    gau_tz = generate_gaussian_input(conf=c, method="wb97x-d", basis="def2-TZVP")
+    assert "#p wB97XD/Def2TZVP" in gau_tz
 
     gau_pbe = generate_gaussian_input(conf=c, method="pbe", basis="def2-SVP")
-    assert "#p PBEPBE/def2-SVP" in gau_pbe
+    assert "#p PBEPBE/Def2SVP" in gau_pbe
+
+    # Solvent aliases synchronized with Psi4 SOLVENT_MAP
+    for alias, expected_solv in [("h2o", "water"), ("dichloromethane", "dichloromethane")]:
+        orca_s = generate_orca_input(conf=c, method="b3lyp", basis="def2-SVP", solvent=alias)
+        gau_s = generate_gaussian_input(conf=c, method="b3lyp", basis="6-31G(d)", solvent=alias)
+        assert f"CPCM({expected_solv})" in orca_s
+        assert f"scrf=(pcm,solvent={expected_solv})" in gau_s

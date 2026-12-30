@@ -58,6 +58,8 @@ def test_cli_batch_mode_forwards_all_v12_flags(tmp_path, monkeypatch):
             "wb97x-d",
             "--sp-basis",
             "def2-SVP",
+            "--sp-solvent",
+            "water",
             "--no-checkpoint",
             "--freq-top-n",
             "0",
@@ -75,6 +77,7 @@ def test_cli_batch_mode_forwards_all_v12_flags(tmp_path, monkeypatch):
         assert cfg.geom_maxiter == 75
         assert cfg.sp_refinement_method == "wb97x-d"
         assert cfg.sp_refinement_basis == "def2-SVP"
+        assert cfg.sp_solvent == "water"
         assert cfg.enable_checkpoint is False
         assert cfg.freq_top_n == 0
         assert cfg.calc_frequencies is True

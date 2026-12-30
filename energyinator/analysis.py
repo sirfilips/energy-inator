@@ -139,7 +139,9 @@ def calculate_ensemble_observables(
       - ensemble_lumo_ev: <LUMO> = sum(p_i * LUMO_i)
       - ensemble_gap_ev: <Gap> = sum(p_i * Gap_i)
       - conformational_entropy_cal_mol_k: S_conf = -R * sum(p_i * ln(p_i / g_i))
-      - conformational_free_energy_kcalmol: -T * S_conf
+      - conformational_free_energy_kcalmol: -T * S_conf (legacy alias)
+      - conformational_entropy_term_kcalmol: -T * S_conf
+      - conformational_gibbs_total_kcalmol: <Delta E/G> - T * S_conf
     """
     if temperature_k <= 0:
         raise ValueError(f"temperature_k must be positive, got {temperature_k}.")
@@ -152,7 +154,9 @@ def calculate_ensemble_observables(
             "ensemble_lumo_ev": None,
             "ensemble_gap_ev": None,
             "conformational_entropy_cal_mol_k": None,
-            "conformational_free_energy_kcalmol": None
+            "conformational_free_energy_kcalmol": None,
+            "conformational_entropy_term_kcalmol": None,
+            "conformational_gibbs_total_kcalmol": None,
         }
 
     total_pop = sum(c.boltzmann_pop for c in valid_confs)
@@ -167,7 +171,16 @@ def calculate_ensemble_observables(
             s_conf -= R_GAS_CAL * p * math.log(p / g_i)
 
     # Free energy stabilization from conformational multiplicity: -T * S_conf (kcal/mol)
-    g_conf = -(temperature_k * s_conf) / 1000.0
+    g_conf_ent = -(temperature_k * s_conf) / 1000.0
+
+    # Full conformational free energy: <Delta E/G> - T * S_conf (when relative energies are present)
+    g_conf_total = None
+    if all(c.delta_gibbs_kcalmol is not None for c in valid_confs):
+        avg_rel = sum(w * float(c.delta_gibbs_kcalmol) for w, c in zip(weights, valid_confs))
+        g_conf_total = round(float(avg_rel + g_conf_ent), 3)
+    elif all(c.delta_dft_kcalmol is not None for c in valid_confs):
+        avg_rel = sum(w * float(c.delta_dft_kcalmol) for w, c in zip(weights, valid_confs))
+        g_conf_total = round(float(avg_rel + g_conf_ent), 3)
 
     # 2. Ensemble-averaged dipole moment
     dipoles = [c.dipole_debye for c in valid_confs if c.dipole_debye is not None]
@@ -198,5 +211,7 @@ def calculate_ensemble_observables(
         "ensemble_lumo_ev": ensemble_lumo,
         "ensemble_gap_ev": ensemble_gap,
         "conformational_entropy_cal_mol_k": round(float(s_conf), 2),
-        "conformational_free_energy_kcalmol": round(float(g_conf), 3)
+        "conformational_free_energy_kcalmol": round(float(g_conf_ent), 3),
+        "conformational_entropy_term_kcalmol": round(float(g_conf_ent), 3),
+        "conformational_gibbs_total_kcalmol": g_conf_total,
     }

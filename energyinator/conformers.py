@@ -135,15 +135,21 @@ def generate_conformers_rdkit(
     random_seed: int = 42,
     num_threads: int = 0
 ) -> List[int]:
-    """Generates initial 3D conformers using RDKit's ETKDGv3 algorithm with multithreading."""
+    """Generates initial 3D conformers using RDKit's ETKDGv3 algorithm with multithreading.
+
+    Embedding-stage heavy-atom RMSD pruning is disabled (``pruneRmsThresh=-1.0``) so
+    polar ``-OH``/``-NH2`` rotamers are preserved for force-field relaxation and subsequent
+    all-atom symmetry-aware ``GetBestRMS`` deduplication in ``filter_conformers()``.
+    The ``rmsd_threshold`` parameter is retained for API compatibility.
+    """
     logger.info(
         f"Generating {n_conformers} conformers with ETKDGv3 algorithm "
-        f"(RMSD threshold: {rmsd_threshold} Å, seed: {random_seed})..."
+        f"(heavy-atom embed pruning disabled; post-FF all-atom RMSD threshold: {rmsd_threshold} Å, seed: {random_seed})..."
     )
 
     eff_threads = max(0, int(num_threads))
     params = AllChem.ETKDGv3()
-    params.pruneRmsThresh = float(rmsd_threshold)
+    params.pruneRmsThresh = -1.0
     params.randomSeed = int(random_seed)
     params.numThreads = eff_threads
 
@@ -155,7 +161,7 @@ def generate_conformers_rdkit(
         conf_ids = list(AllChem.EmbedMultipleConfs(
             mol,
             numConfs=int(n_conformers),
-            pruneRmsThresh=float(rmsd_threshold),
+            pruneRmsThresh=-1.0,
             randomSeed=int(random_seed),
             useExpTorsionAnglePrefs=True,
             useBasicKnowledge=True,

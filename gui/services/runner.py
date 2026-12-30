@@ -104,12 +104,16 @@ def run_calculation_job(cfg: Dict[str, Any]):
             cmd.extend(["--sp-method", str(cfg["sp_method"])])
         if cfg.get("sp_basis"):
             cmd.extend(["--sp-basis", str(cfg["sp_basis"])])
+        if cfg.get("sp_solvent_val"):
+            cmd.extend(["--sp-solvent", str(cfg["sp_solvent_val"])])
     if cfg["sp_only"]:
         cmd.append("--sp-only")
     if cfg["solvent_val"]:
         cmd.extend(["--solvent", cfg["solvent_val"]])
     if cfg["calc_freq"]:
         cmd.append("--frequencies")
+        if cfg.get("freq_top_n") is not None:
+            cmd.extend(["--freq-top-n", str(int(cfg["freq_top_n"]))])
     if cfg["override_charge"]:
         cmd.extend(["--charge", str(int(cfg["manual_charge"]))])
     if cfg["override_mult"]:

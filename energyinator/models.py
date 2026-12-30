@@ -45,6 +45,7 @@ class ConformerResult:
     homo_ev: Optional[float] = None
     lumo_ev: Optional[float] = None
     gap_ev: Optional[float] = None
+    spin_s2: Optional[float] = None
 
     # Coordinates & files
     xyz_initial: str = ""
@@ -111,7 +112,9 @@ class CalculationResult:
 
     # Configurational / Conformational entropy
     conformational_entropy_cal_mol_k: Optional[float] = None
-    conformational_free_energy_kcalmol: Optional[float] = None
+    conformational_free_energy_kcalmol: Optional[float] = None  # Legacy alias for -T*S_conf
+    conformational_entropy_term_kcalmol: Optional[float] = None  # -T*S_conf (kcal/mol)
+    conformational_gibbs_total_kcalmol: Optional[float] = None  # <Delta E/G> - T*S_conf (kcal/mol)
 
     conformers: List[ConformerResult] = field(default_factory=list)
     elapsed_time: float = 0.0
@@ -126,6 +129,9 @@ class CalculationResult:
     random_seed: Optional[int] = None
     opt_method: Optional[str] = None
     opt_basis: Optional[str] = None
+    opt_solvent: Optional[str] = None
+    sp_solvent: Optional[str] = None
+    solvent_fallback_occurred: bool = False
     n_workers_used: int = 1
     dft_grid_preset: Optional[str] = None
 
