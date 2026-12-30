@@ -4,7 +4,10 @@ import tempfile
 import glob
 import shutil
 import numpy as np
-import psi4
+try:
+    import psi4
+except ImportError:
+    psi4 = None
 from typing import Dict, Any, Optional
 
 from energyinator.constants import (
@@ -17,6 +20,17 @@ from energyinator.constants import (
 )
 
 logger = logging.getLogger("energyinator")
+
+
+def _require_psi4():
+    """Returns the imported psi4 module or raises an actionable ImportError."""
+    if psi4 is None:
+        raise ImportError(
+            "Psi4 is required for quantum chemistry calculations. "
+            "Install via `mamba env create -f environment.yml` or run inside Docker."
+        )
+    return psi4
+
 
 # Solvents supported by Psi4 PCM
 SOLVENT_MAP = {
@@ -64,6 +78,7 @@ def setup_psi4(
     scratch_dir: Optional[str] = None
 ):
     """Configures global Psi4 runtime settings and scratch directory."""
+    _require_psi4()
     psi4.set_memory(memory)
     psi4.set_num_threads(threads)
     psi4.set_options({"basis": basis})
@@ -92,6 +107,8 @@ def setup_psi4(
 
 def close_psi4():
     """Flushes and releases Psi4 output files and caches (important on Windows)."""
+    if psi4 is None:
+        return
     try:
         psi4.core.close_outfile()
     except Exception:
@@ -134,6 +151,7 @@ def _is_missing_dftd3_error(err: Exception) -> bool:
 
 def configure_solvent_pcm(solvent: Optional[str]):
     """Configures implicit solvent model (IEFPCM) in Psi4 if requested."""
+    _require_psi4()
     if not solvent or solvent.strip().lower() in ["none", "gas", "vacuum", ""]:
         psi4.set_options({"pcm": False})
         return
@@ -220,6 +238,7 @@ def run_psi4_calculation(
     solvent model, thermochemical temperature, imaginary frequency validation,
     and coordinate units.
     """
+    _require_psi4()
     try:
         # Correctly parse standard XYZ block (Line 0: natoms, Line 1: comment/empty, Line 2+: atoms)
         raw_lines = xyz_block.splitlines()
@@ -450,7 +469,8 @@ def run_psi4_calculation(
 
     except Exception as e:
         logger.warning(f"Error during Psi4 calculation for conformer {conf_id}: {repr(e)}")
-        psi4.core.clean()
+        if psi4 is not None:
+            psi4.core.clean()
         return None
 
 
@@ -466,6 +486,7 @@ def generate_orbital_cube(
     allow_method_fallback: bool = True,
 ) -> Optional[Dict[str, Any]]:
     """Generates 3D volumetric grid (Gaussian Cube) for a molecular orbital (HOMO, LUMO, etc.)."""
+    _require_psi4()
     try:
         devnull = "nul" if os.name == "nt" else "/dev/null"
         try:
@@ -575,5 +596,6 @@ def generate_orbital_cube(
 
     except Exception as e:
         logger.warning(f"Error during 3D orbital cube generation: {repr(e)}")
-        psi4.core.clean()
+        if psi4 is not None:
+            psi4.core.clean()
         return None
