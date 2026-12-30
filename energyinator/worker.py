@@ -59,6 +59,10 @@ def _init_psi4_worker(
 
     from energyinator.quantum import setup_psi4
 
+    # Change worker cwd to its private scratch directory so PCMSolver files
+    # (PEDRA.OUT, cavity.npz, etc.) never collide across concurrent workers.
+    os.chdir(worker_scratch)
+
     setup_psi4(
         memory=memory_per_worker,
         threads=max(1, int(threads_per_worker)),

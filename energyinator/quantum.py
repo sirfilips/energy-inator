@@ -126,6 +126,12 @@ def cleanup_psi4_residual_files(directory: str):
                 pass
 
 
+def _is_missing_dftd3_error(err: Exception) -> bool:
+    """Returns True only when Psi4 fails due to a missing external dftd3 executable."""
+    msg = str(err).lower()
+    return ("dftd3" in msg) or ("s-dftd3" in msg) or ("empirical dispersion" in msg)
+
+
 def configure_solvent_pcm(solvent: Optional[str]):
     """Configures implicit solvent model (IEFPCM) in Psi4 if requested."""
     if not solvent or solvent.strip().lower() in ["none", "gas", "vacuum", ""]:
@@ -254,6 +260,11 @@ def run_psi4_calculation(
 
         # Configure solvent if specified
         configure_solvent_pcm(solvent)
+        if solvent and solvent.strip().lower() not in ("none", "gas", "vacuum", "") and not sp_only:
+            logger.warning(
+                "Psi4 IEFPCM does not support analytic gradients; geometry optimization will use finite differences. "
+                "Consider optimizing in gas phase and applying implicit solvation in the SP refinement stage."
+            )
 
         # Execute calculation
         requested_method = method.lower().strip()
@@ -274,7 +285,7 @@ def run_psi4_calculation(
             try:
                 energy_hartree, freq_wfn = psi4.frequency(effective_method, molecule=mol, return_wfn=True)
             except Exception as err:
-                if "dftd3" in str(err).lower() or "resourceerror" in str(err).lower():
+                if _is_missing_dftd3_error(err):
                     if not allow_method_fallback:
                         raise RuntimeError(
                             f"Method '{requested_method}' requires external 'dftd3' program which is unavailable, "
@@ -300,7 +311,7 @@ def run_psi4_calculation(
                     energy_hartree, wfn = psi4.optimize(effective_method, molecule=mol, return_wfn=True)
             except Exception as err:
                 # Handle missing external dispersion programs (e.g. s-dftd3)
-                if "dftd3" in str(err).lower() or "resourceerror" in str(err).lower():
+                if _is_missing_dftd3_error(err):
                     if not allow_method_fallback:
                         raise RuntimeError(
                             f"Method '{requested_method}' requires external 'dftd3' program which is unavailable, "

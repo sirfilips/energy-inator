@@ -98,49 +98,133 @@ def _run_case_dce_solvation(
     grid_preset: str,
     seed: int,
 ) -> List[Dict[str, Any]]:
+    """Evaluates 1,2-dichloroethane in gas, water, and DMSO (IEFPCM).
+
+    Optimizes geometries once in gas phase at B3LYP/6-31G(d) (since Psi4 PCMSolver lacks
+    analytic gradients) and performs wB97X-D/def2-SVP single-point evaluations in gas,
+    water (IEFPCM), and DMSO (IEFPCM) to isolate polar solvent stabilization cleanly.
+    """
     records = []
-    for solv in ("gas", "water", "dmso"):
-        solv_arg = None if solv == "gas" else solv
-        case_dir = out_dir / "work" / f"dce_{solv}"
-        cfg = CalculationConfig(
-            smiles="ClCCCl",
-            n_conformers=20,
-            rmsd_threshold=0.20,
-            post_dft_rmsd=0.15,
-            force_field="mmff94",
-            ff_energy_window=10.0,
-            use_xtb=False,
-            psi4_method="b3lyp",
-            psi4_basis="6-31G(d)",
-            sp_refinement_method="wb97x-d",
-            sp_refinement_basis="def2-SVP",
-            solvent=solv_arg,
-            psi4_threads=threads,
-            n_workers=workers,
-            psi4_memory=memory,
-            dft_grid_preset=grid_preset,
-            enable_checkpoint=True,
-            random_seed=seed,
-            allow_method_fallback=False,
-            output_dir=str(case_dir),
-        )
-        res = run_pipeline(cfg)
-        pops = _compute_gauche_population(res)
+    gas_dir = out_dir / "work" / "dce_gas"
+    gas_cfg = CalculationConfig(
+        smiles="ClCCCl",
+        n_conformers=20,
+        rmsd_threshold=0.20,
+        post_dft_rmsd=0.15,
+        force_field="mmff94",
+        ff_energy_window=10.0,
+        use_xtb=False,
+        psi4_method="b3lyp",
+        psi4_basis="6-31G(d)",
+        sp_refinement_method="wb97x-d",
+        sp_refinement_basis="def2-SVP",
+        solvent=None,
+        psi4_threads=threads,
+        n_workers=workers,
+        psi4_memory=memory,
+        dft_grid_preset=grid_preset,
+        enable_checkpoint=True,
+        random_seed=seed,
+        allow_method_fallback=False,
+        output_dir=str(gas_dir),
+    )
+    gas_res = run_pipeline(gas_cfg)
+    gas_pops = _compute_gauche_population(gas_res)
+    gas_rec = {
+        "case_id": "dce_gas",
+        "case_group": "Solvent Shift (1,2-Dichloroethane)",
+        "name": "1,2-Dichloroethane (Gas)",
+        "smiles": "ClCCCl",
+        "solvent": "gas",
+        "charge": gas_res.formal_charge,
+        "multiplicity": gas_res.spin_multiplicity,
+        "method": f"{gas_res.method}/{gas_res.basis}",
+        "opt_level": f"{gas_res.opt_method}/{gas_res.opt_basis}" if gas_res.opt_method else None,
+        "elapsed_s": round(float(gas_res.elapsed_time), 2),
+        "unique_dft": gas_res.unique_dft,
+        "min_energy_hartree": float(gas_res.min_energy_hartree),
+        "ensemble_dipole_debye": gas_res.ensemble_dipole_debye,
+        "s_conf_cal_mol_k": gas_res.conformational_entropy_cal_mol_k,
+        "is_true_minimum": None,
+        "lowest_freq_cm1": None,
+        **gas_pops,
+    }
+    print(
+        f"[CASE] {gas_rec['name']:<34} | E_min={gas_rec['min_energy_hartree']:.6f} | "
+        f"dE(G-A)={gas_rec['delta_e_gauche_minus_anti_kcalmol']} | Gauche={gas_rec['gauche_pop_pct']:.1f}% | "
+        f"t={gas_rec['elapsed_s']:.1f}s"
+    )
+    records.append(gas_rec)
+
+    # Evaluate IEFPCM wB97X-D/def2-SVP SP on each unique gas-phase B3LYP/6-31G(d) geometry
+    import time
+    from energyinator.analysis import calculate_ensemble_observables, calculate_thermodynamics
+    from energyinator.models import ConformerResult
+    from energyinator.quantum import close_psi4, run_psi4_calculation, setup_psi4
+
+    for solv in ("water", "dmso"):
+        t0 = time.perf_counter()
+        solv_confs: List[ConformerResult] = []
+        solv_dir = out_dir / "work" / f"dce_{solv}_sp"
+        solv_dir.mkdir(parents=True, exist_ok=True)
+        setup_psi4(memory=memory, threads=threads, basis="def2-SVP", scratch_dir=str(solv_dir))
+        try:
+            for c in gas_res.conformers:
+                sp_out = run_psi4_calculation(
+                    xyz_block=c.xyz_optimized or c.xyz_initial,
+                    conf_id=c.conf_id,
+                    charge=gas_res.formal_charge,
+                    multiplicity=gas_res.spin_multiplicity,
+                    method="wb97x-d",
+                    basis="def2-SVP",
+                    sp_only=True,
+                    solvent=solv,
+                    smiles_label=f"dce_{solv}",
+                    dft_grid_preset=grid_preset,
+                    allow_method_fallback=False,
+                )
+                if sp_out is None:
+                    raise RuntimeError(f"IEFPCM SP failed for DCE conformer {c.conf_id} in {solv}")
+                solv_confs.append(ConformerResult(
+                    conf_id=c.conf_id,
+                    ff_energy=c.ff_energy,
+                    dft_energy_hartree=sp_out["energy_hartree"],
+                    dft_energy_kcalmol=sp_out["energy_kcalmol"],
+                    dft_energy_ev=sp_out["energy_ev"],
+                    dipole_debye=sp_out.get("dipole_debye"),
+                    homo_ev=sp_out.get("homo_ev"),
+                    lumo_ev=sp_out.get("lumo_ev"),
+                    gap_ev=sp_out.get("gap_ev"),
+                    xyz_initial=c.xyz_initial,
+                    xyz_optimized=c.xyz_optimized,
+                ))
+        finally:
+            close_psi4()
+        solv_confs = calculate_thermodynamics(solv_confs, temperature_k=298.15)
+        ens = calculate_ensemble_observables(solv_confs, temperature_k=298.15)
+
+        class _ProxyRes:
+            smiles = "ClCCCl"
+            conformers = solv_confs
+            best_xyz_optimized = solv_confs[0].xyz_optimized
+
+        pops = _compute_gauche_population(_ProxyRes())
+        elapsed_s = round(time.perf_counter() - t0, 2)
         rec = {
             "case_id": f"dce_{solv}",
             "case_group": "Solvent Shift (1,2-Dichloroethane)",
             "name": f"1,2-Dichloroethane ({solv.upper() if solv == 'dmso' else solv.capitalize()})",
             "smiles": "ClCCCl",
             "solvent": solv,
-            "charge": res.formal_charge,
-            "multiplicity": res.spin_multiplicity,
-            "method": f"{res.method}/{res.basis}",
-            "opt_level": f"{res.opt_method}/{res.opt_basis}" if res.opt_method else None,
-            "elapsed_s": round(float(res.elapsed_time), 2),
-            "unique_dft": res.unique_dft,
-            "min_energy_hartree": float(res.min_energy_hartree),
-            "ensemble_dipole_debye": res.ensemble_dipole_debye,
-            "s_conf_cal_mol_k": res.conformational_entropy_cal_mol_k,
+            "charge": gas_res.formal_charge,
+            "multiplicity": gas_res.spin_multiplicity,
+            "method": "wb97x-d/def2-SVP",
+            "opt_level": "b3lyp/6-31G(d) (gas)",
+            "elapsed_s": elapsed_s,
+            "unique_dft": len(solv_confs),
+            "min_energy_hartree": float(solv_confs[0].dft_energy_hartree),
+            "ensemble_dipole_debye": ens.get("ensemble_dipole_debye"),
+            "s_conf_cal_mol_k": ens.get("conformational_entropy_cal_mol_k"),
             "is_true_minimum": None,
             "lowest_freq_cm1": None,
             **pops,
