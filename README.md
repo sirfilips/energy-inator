@@ -6,6 +6,7 @@
 [![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
 [![ORCID](https://img.shields.io/badge/ORCID-0009--0007--5256--7323-A6CE39.svg)](https://orcid.org/0009-0007-5256-7323)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25699450.svg)](https://doi.org/10.5281/zenodo.25699450)
+[![ChemRxiv](https://img.shields.io/badge/ChemRxiv-10.26434%2Fchemrxiv.15015206%2Fv1-B31B1B.svg)](https://doi.org/10.26434/chemrxiv.15015206/v1)
 
 **Hybrid 3-tier framework for conformational sampling, parallel semiempirical screening (GFN-xTB), and *ab initio* quantum chemistry (Psi4)**
 
@@ -248,9 +249,19 @@ python -m pytest -v
 
 ## How to Cite
 
-If you use **Energyinator** in research, education, or publications, please cite the software using [CITATION.cff](CITATION.cff). For reproducibility, the BibTeX entry below cites the specific **v1.2.1** version DOI ([10.5281/zenodo.25700752](https://doi.org/10.5281/zenodo.25700752)); to refer to the latest release across all versions, use the **Concept DOI** ([10.5281/zenodo.25699450](https://doi.org/10.5281/zenodo.25699450)).
+If you use **Energyinator** in research, education, or publications, please cite the **ChemRxiv preprint (v1)** ([10.26434/chemrxiv.15015206/v1](https://doi.org/10.26434/chemrxiv.15015206/v1)) and/or the software archive using [CITATION.cff](CITATION.cff). For software reproducibility, the BibTeX entry below cites the specific **v1.2.1** version DOI ([10.5281/zenodo.25700752](https://doi.org/10.5281/zenodo.25700752)); to refer to the latest release across all versions, use the **Concept DOI** ([10.5281/zenodo.25699450](https://doi.org/10.5281/zenodo.25699450)).
 
 ```bibtex
+@article{zanardi2026energyinator_preprint,
+  author  = {Zanardi, Filippo},
+  title   = {Energyinator: An Open-Source, Parallel 3-Tier Framework for Conformational Search, Semiempirical Screening, and Reproducible Quantum Chemistry},
+  journal = {ChemRxiv},
+  year    = {2026},
+  doi     = {10.26434/chemrxiv.15015206/v1},
+  url     = {https://doi.org/10.26434/chemrxiv.15015206/v1},
+  note    = {Preprint (v1)}
+}
+
 @software{zanardi2026energyinator,
   author       = {Zanardi, Filippo},
   title        = {Energyinator: Hybrid 3-Tier Framework for Conformational Sampling, Semiempirical Screening (GFN-xTB), and Quantum Chemistry (Psi4)},

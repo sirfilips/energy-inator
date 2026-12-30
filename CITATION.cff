@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-message: "If you use Energyinator in your research, education, or software, please cite it using the metadata below."
+message: "If you use Energyinator in your research, education, or software, please cite the ChemRxiv preprint and/or the software archive using the metadata below."
 type: software
 title: "Energyinator: Hybrid 3-Tier Framework for Conformational Sampling, Semiempirical Screening (GFN-xTB), and Quantum Chemistry (Psi4)"
 version: "1.2.1"
@@ -31,3 +31,15 @@ authors:
   - family-names: Zanardi
     given-names: Filippo
     orcid: "https://orcid.org/0009-0007-5256-7323"
+preferred-citation:
+  type: article
+  title: "Energyinator: An Open-Source, Parallel 3-Tier Framework for Conformational Search, Semiempirical Screening, and Reproducible Quantum Chemistry"
+  authors:
+    - family-names: Zanardi
+      given-names: Filippo
+      orcid: "https://orcid.org/0009-0007-5256-7323"
+  journal: "ChemRxiv"
+  year: 2026
+  doi: "10.26434/chemrxiv.15015206/v1"
+  url: "https://doi.org/10.26434/chemrxiv.15015206/v1"
+  status: preprint
