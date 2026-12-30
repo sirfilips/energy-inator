@@ -1,6 +1,7 @@
 import hashlib
 import os
 import json
+import shutil
 import time
 import logging
 from datetime import datetime
@@ -11,7 +12,7 @@ from rdkit.Chem import rdMolDescriptors
 
 from energyinator.config import CalculationConfig
 from energyinator.models import ConformerResult, CalculationResult
-from energyinator.resources import plan_parallel_execution
+from energyinator.resources import plan_parallel_execution, recommend_psi4_worker_profile
 from energyinator.worker import run_psi4_batch
 from energyinator.conformers import (
     prepare_molecule,
@@ -53,6 +54,7 @@ def _build_checkpoint_key(stage: str, kwargs: Dict[str, Any]) -> Dict[str, Any]:
         "dft_grid_preset": str(kwargs.get("dft_grid_preset", "balanced")).lower().strip(),
         "geom_maxiter": int(kwargs.get("geom_maxiter", 50)),
         "temperature_k": round(float(kwargs.get("temperature_k", 298.15)), 4),
+        "allow_method_fallback": bool(kwargs.get("allow_method_fallback", True)),
         "xyz_hash": xyz_hash,
     }
 
@@ -112,13 +114,21 @@ def _load_or_run_dft_stage(
     if not pending_tasks:
         return results, 1
 
+    method_for_stage = str(task_kwargs_list[0].get("method", config.psi4_method))
+    min_mem_mb, prefer_tpw = recommend_psi4_worker_profile(
+        stage=stage,
+        basis=basis_for_setup,
+        method=method_for_stage,
+        total_threads=config.psi4_threads,
+    )
     n_workers, threads_per_worker, mem_per_worker = plan_parallel_execution(
         n_tasks=len(pending_tasks),
         total_threads=config.psi4_threads,
         total_memory=config.psi4_memory,
         max_workers=config.n_workers,
-        min_mem_per_worker_mb=1024,
-        prefer_threads_per_worker=1,
+        min_mem_per_worker_mb=min_mem_mb,
+        prefer_threads_per_worker=prefer_tpw,
+        worker_overhead_mb=450,
     )
 
     mode_lbl = "Parallel" if n_workers > 1 else "Sequential"
@@ -269,10 +279,16 @@ def _run_search_pipeline(config: CalculationConfig) -> CalculationResult:
             n_conformers=config.n_conformers,
             rmsd_threshold=config.rmsd_threshold,
             random_seed=config.random_seed,
+            num_threads=config.psi4_threads,
         )
 
         # 4. Classical Force Field optimization (MMFF94 / UFF)
-        ff_results, effective_ff = optimize_force_field(mol, initial_ids, force_field=config.force_field)
+        ff_results, effective_ff = optimize_force_field(
+            mol,
+            initial_ids,
+            force_field=config.force_field,
+            num_threads=config.psi4_threads,
+        )
 
         # 5. Symmetrical RMSD and Energy-window filtering
         selected_confs = filter_conformers(
@@ -474,10 +490,10 @@ def _run_search_pipeline(config: CalculationConfig) -> CalculationResult:
                 desc="Psi4 SP Refine",
             )
             max_workers_used = max(max_workers_used, sp_workers)
-            refined_any = False
+            refined_confs: List[ConformerResult] = []
+            dropped_confs: List[int] = []
             for c, sp_out in zip(unique_confs, sp_outs):
                 if sp_out is not None:
-                    refined_any = True
                     effective_method_used = sp_out.get("method_used", config.sp_refinement_method)
                     if sp_out.get("method_fallback_occurred"):
                         method_fallback_occurred = True
@@ -491,7 +507,17 @@ def _run_search_pipeline(config: CalculationConfig) -> CalculationResult:
                         c.lumo_ev = sp_out.get("lumo_ev")
                     if sp_out.get("gap_ev") is not None:
                         c.gap_ev = sp_out.get("gap_ev")
-            if refined_any:
+                    refined_confs.append(c)
+                else:
+                    dropped_confs.append(c.conf_id)
+            if refined_confs:
+                if dropped_confs:
+                    logger.warning(
+                        "Single-Point refinement failed for conformer(s) %s; excluding them to avoid mixing "
+                        "raw Hartree energies from different levels of theory.",
+                        dropped_confs,
+                    )
+                unique_confs = refined_confs
                 opt_method_record = opt_method_used
                 opt_basis_used = config.psi4_basis
                 effective_basis_used = config.sp_refinement_basis
@@ -654,6 +680,9 @@ def _run_search_pipeline(config: CalculationConfig) -> CalculationResult:
         close_psi4()
         cleanup_psi4_residual_files(output_dir)
         cleanup_psi4_residual_files(os.getcwd())
+        scratch_dir = os.path.join(output_dir, "scratch")
+        if os.path.isdir(scratch_dir):
+            shutil.rmtree(scratch_dir, ignore_errors=True)
         close_run_logger(log_handler)
 
 
@@ -910,10 +939,10 @@ def run_direct_energy_pipeline(config: CalculationConfig) -> CalculationResult:
                 desc="Psi4 SP Refine",
             )
             max_workers_used = max(max_workers_used, sp_workers)
-            refined_any = False
+            refined_direct: List[ConformerResult] = []
+            dropped_direct: List[str] = []
             for c, sp_out in zip(conformer_results, sp_outs):
                 if sp_out is not None:
-                    refined_any = True
                     effective_method_used = sp_out.get("method_used", config.sp_refinement_method)
                     if sp_out.get("method_fallback_occurred"):
                         method_fallback_occurred = True
@@ -935,7 +964,17 @@ def run_direct_energy_pipeline(config: CalculationConfig) -> CalculationResult:
                         c.lumo_ev = sp_out.get("lumo_ev")
                     if sp_out.get("gap_ev") is not None:
                         c.gap_ev = sp_out.get("gap_ev")
-            if refined_any:
+                    refined_direct.append(c)
+                else:
+                    dropped_direct.append(c.display_name)
+            if refined_direct:
+                if dropped_direct:
+                    logger.warning(
+                        "Direct Single-Point refinement failed for %s; excluding to avoid mixing "
+                        "raw Hartree energies from different levels of theory.",
+                        dropped_direct,
+                    )
+                conformer_results = refined_direct
                 opt_method_record = opt_method_used
                 opt_basis_used = config.psi4_basis
                 effective_basis_used = config.sp_refinement_basis
@@ -1054,4 +1093,7 @@ def run_direct_energy_pipeline(config: CalculationConfig) -> CalculationResult:
         close_psi4()
         cleanup_psi4_residual_files(output_dir)
         cleanup_psi4_residual_files(os.getcwd())
+        scratch_dir = os.path.join(output_dir, "scratch")
+        if os.path.isdir(scratch_dir):
+            shutil.rmtree(scratch_dir, ignore_errors=True)
         close_run_logger(log_handler)

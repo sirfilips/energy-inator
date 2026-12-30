@@ -4,6 +4,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import List
 
 import matplotlib
 matplotlib.use("Agg")
@@ -289,6 +290,161 @@ def plot_scaling(results_dir: Path, fig_dir: Path) -> None:
     print(f"[OK] Saved fig4_parallel_scaling.{{png,pdf}} to {fig_dir}")
 
 
+def plot_tool_comparison(results_dir: Path, fig_dir: Path) -> None:
+    """Generates Fig 5: Multi-software runtime and relative reference DFT energy comparison."""
+    cmp_file = results_dir / "comparison_results.json"
+    if not cmp_file.exists():
+        print(f"[SKIP] {cmp_file} not found.")
+        return
+
+    with open(cmp_file, "r", encoding="utf-8") as f:
+        data = json.load(f)
+
+    records = [r for r in data.get("results", []) if r.get("status") == "OK"]
+    if not records:
+        print("[SKIP] No OK comparison results to plot.")
+        return
+
+    mols: List[str] = []
+    tools: List[str] = []
+    for r in records:
+        if r["molecule_name"] not in mols:
+            mols.append(r["molecule_name"])
+        if r["tool_label"] not in tools:
+            tools.append(r["tool_label"])
+
+    x = np.arange(len(mols))
+    width = 0.78 / max(1, len(tools))
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.4, 4.5), dpi=300)
+
+    max_delta = 0.0
+    for idx, t_label in enumerate(tools):
+        offset = (idx - (len(tools) - 1) / 2.0) * width
+        times = []
+        deltas = []
+        for mol in mols:
+            match = next((r for r in records if r["molecule_name"] == mol and r["tool_label"] == t_label), None)
+            times.append(float(match["elapsed_s"]) if match and match.get("elapsed_s") is not None else 0.0)
+            de = match.get("delta_e_vs_best_kcalmol") if match else None
+            deltas.append(float(de) if de is not None else 0.0)
+        if deltas:
+            max_delta = max(max_delta, max(deltas))
+        color = PALETTE[idx % len(PALETTE)]
+        ax1.bar(x + offset, times, width, label=t_label, color=color, alpha=0.92)
+        b2 = ax2.bar(x + offset, deltas, width, label=t_label, color=color, alpha=0.92)
+        for bar, val in zip(b2, deltas):
+            ax2.text(
+                bar.get_x() + bar.get_width() / 2.0,
+                val + max(0.015, max_delta * 0.025),
+                f"{val:.3f}",
+                ha="center",
+                va="bottom",
+                fontsize=7.3,
+                color="#0f172a",
+            )
+
+    ax1.set_xticks(x)
+    ax1.set_xticklabels(mols, rotation=15, ha="right", fontsize=9)
+    ax1.set_ylabel("Wall-clock time (s)", fontsize=10.5)
+    ax1.set_title("A. Total Runtime by Software", fontsize=11.5, fontweight="bold")
+    ax1.legend(fontsize=8.0, frameon=True)
+    ax1.grid(axis="y", alpha=0.25, linestyle=":")
+
+    ax2.axhline(0.5, linestyle="--", color="#dc2626", linewidth=1.1, label="0.5 kcal/mol threshold")
+    ax2.set_ylim(0, max(0.6, max_delta * 1.18))
+    ax2.set_xticks(x)
+    ax2.set_xticklabels(mols, rotation=15, ha="right", fontsize=9)
+    ax2.set_ylabel("$\\Delta E_{\\mathrm{ref}}$ vs best minimum (kcal/mol)", fontsize=10.5)
+    ax2.set_title("B. Global Minimum Recovery (Apples-to-Apples DFT)", fontsize=11.5, fontweight="bold")
+    ax2.legend(fontsize=8.0, frameon=True)
+    ax2.grid(axis="y", alpha=0.25, linestyle=":")
+
+    fig.tight_layout()
+    for ext in ("png", "pdf"):
+        fig.savefig(fig_dir / f"fig5_tool_comparison.{ext}", dpi=300, bbox_inches="tight")
+    plt.close(fig)
+    print(f"[OK] Saved fig5_tool_comparison.{{png,pdf}} to {fig_dir}")
+
+
+def plot_case_studies(results_dir: Path, fig_dir: Path) -> None:
+    """Generates Fig 6: Solvent-induced Gauche/Anti shift in 1,2-dichloroethane and case-study runtimes."""
+    cs_file = results_dir / "case_studies_results.json"
+    if not cs_file.exists():
+        print(f"[SKIP] {cs_file} not found.")
+        return
+
+    with open(cs_file, "r", encoding="utf-8") as f:
+        data = json.load(f)
+
+    records = data.get("results", [])
+    if not records:
+        print("[SKIP] No case study results to plot.")
+        return
+
+    dce = [r for r in records if str(r.get("case_id", "")).startswith("dce_")]
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.2, 4.4), dpi=300)
+
+    if dce:
+        order = {"gas": 0, "water": 1, "dmso": 2}
+        dce.sort(key=lambda r: order.get(str(r.get("solvent", "")), 9))
+        labels = [str(r["solvent"]).upper() if r["solvent"] == "dmso" else str(r["solvent"]).capitalize() for r in dce]
+        g_pops = [float(r.get("gauche_pop_pct") or 0.0) for r in dce]
+        a_pops = [float(r.get("anti_pop_pct") or 0.0) for r in dce]
+        x = np.arange(len(labels))
+        w = 0.36
+        b1 = ax1.bar(x - w / 2, a_pops, w, label="Anti (apolar)", color="#64748b", alpha=0.92)
+        b2 = ax1.bar(x + w / 2, g_pops, w, label="Gauche (polar)", color="#2563eb", alpha=0.92)
+        for bars in (b1, b2):
+            for bar in bars:
+                h = bar.get_height()
+                ax1.text(
+                    bar.get_x() + bar.get_width() / 2,
+                    h + 2.0,
+                    f"{h:.1f}%",
+                    ha="center",
+                    va="bottom",
+                    fontsize=8.0,
+                    color="#0f172a",
+                )
+        ax1.set_ylim(0, 112)
+        ax1.set_xticks(x)
+        ax1.set_xticklabels(labels, fontsize=9.5)
+        ax1.set_ylabel("Boltzmann Population (%)", fontsize=10.5)
+        ax1.set_title("A. 1,2-Dichloroethane Solvent Shift (IEFPCM)", fontsize=11.0, fontweight="bold")
+        ax1.legend(fontsize=8.2, frameon=True)
+        ax1.grid(axis="y", alpha=0.25, linestyle=":")
+    else:
+        ax1.axis("off")
+
+    names = [str(r["name"]).replace(" (3-Tier Opt//SP)", "").replace(" (UKS)", "\n(UKS)") for r in records]
+    times = [float(r.get("elapsed_s") or 0.0) for r in records]
+    x2 = np.arange(len(names))
+    colors = [PALETTE[i % len(PALETTE)] for i in range(len(names))]
+    bars2 = ax2.bar(x2, times, color=colors, alpha=0.92, width=0.58)
+    for bar, t in zip(bars2, times):
+        ax2.text(
+            bar.get_x() + bar.get_width() / 2,
+            t + max(times) * 0.025,
+            f"{t:.0f}s",
+            ha="center",
+            va="bottom",
+            fontsize=7.8,
+            color="#0f172a",
+        )
+    ax2.set_ylim(0, max(times) * 1.18)
+    ax2.set_xticks(x2)
+    ax2.set_xticklabels(names, rotation=22, ha="right", fontsize=7.8)
+    ax2.set_ylabel("Wall-clock time (s)", fontsize=10.5)
+    ax2.set_title("B. Case-Study Runtimes (ωB97X-D//B3LYP)", fontsize=11.0, fontweight="bold")
+    ax2.grid(axis="y", alpha=0.25, linestyle=":")
+
+    fig.tight_layout()
+    for ext in ("png", "pdf"):
+        fig.savefig(fig_dir / f"fig6_case_studies.{ext}", dpi=300, bbox_inches="tight")
+    plt.close(fig)
+    print(f"[OK] Saved fig6_case_studies.{{png,pdf}} to {fig_dir}")
+
+
 def generate_all_figures(results_dir: str) -> None:
     rdir = Path(results_dir)
     fig_dir = rdir / "figures"
@@ -297,6 +453,8 @@ def generate_all_figures(results_dir: str) -> None:
     plot_speedup(rdir, fig_dir)
     plot_ring_inversions(fig_dir)
     plot_scaling(rdir, fig_dir)
+    plot_tool_comparison(rdir, fig_dir)
+    plot_case_studies(rdir, fig_dir)
 
 
 def main():

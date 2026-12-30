@@ -86,7 +86,7 @@ def test_generate_run_recipe():
     assert recipe["computational_parameters"]["random_seed"] == 123
     assert recipe["ensemble_results_summary"]["ensemble_dipole_debye"] == 1.85
     assert recipe["ensemble_results_summary"]["conformational_entropy_cal_mol_k"] == 1.38
-    assert recipe["platform"]["energyinator_version"] == "1.2.1"
+    assert recipe["platform"]["energyinator_version"] == "1.3.0"
     assert "rdkit_version" in recipe["platform"]
     assert "xtb_version" in recipe["platform"]
     assert "opt_method" in recipe["computational_parameters"]

@@ -233,3 +233,25 @@ def test_cli_freq_top_n_parsing(monkeypatch):
     assert args.freq_top_n == 0
     assert args.sp_method == "wb97x-d"
     assert args.sp_basis == "def2-SVP"
+
+
+def test_overhead_aware_scheduling_and_worker_profile():
+    from energyinator.resources import plan_parallel_execution, recommend_psi4_worker_profile
+
+    # Without overhead: 8 GB / 1024 MB = 8 workers
+    nw0, tpw0, mem0 = plan_parallel_execution(n_tasks=8, total_threads=8, total_memory="8 GB", max_workers=8, min_mem_per_worker_mb=1024)
+    assert nw0 == 8
+
+    # With 450 MB per-worker baseline RSS overhead: 8192 // (1024 + 450) = 5 workers max
+    nw1, tpw1, mem1 = plan_parallel_execution(
+        n_tasks=8, total_threads=8, total_memory="8 GB", max_workers=8,
+        min_mem_per_worker_mb=1024, worker_overhead_mb=450,
+    )
+    assert nw1 == 5
+    assert int(mem1.split()[0]) >= 1024
+
+    # Heavy stages (SP refinement, freq, def2-SVP, TZ, MP2) request >=1536 MB & >=2 tpw on >=4 cores
+    min_mb, tpw = recommend_psi4_worker_profile("sp_refine", "def2-SVP", "wb97x-d", total_threads=6)
+    assert min_mb == 1536 and tpw == 2
+    min_mb_opt, tpw_opt = recommend_psi4_worker_profile("opt", "6-31G(d)", "b3lyp", total_threads=6)
+    assert min_mb_opt == 1024 and tpw_opt == 1

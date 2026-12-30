@@ -4,7 +4,10 @@ import tempfile
 import glob
 import shutil
 import numpy as np
-import psi4
+try:
+    import psi4
+except ImportError:
+    psi4 = None
 from typing import Dict, Any, Optional
 
 from energyinator.constants import (
@@ -17,6 +20,17 @@ from energyinator.constants import (
 )
 
 logger = logging.getLogger("energyinator")
+
+
+def _require_psi4():
+    """Returns the imported psi4 module or raises an actionable ImportError."""
+    if psi4 is None:
+        raise ImportError(
+            "Psi4 is required for quantum chemistry calculations. "
+            "Install via `mamba env create -f environment.yml` or run inside Docker."
+        )
+    return psi4
+
 
 # Solvents supported by Psi4 PCM
 SOLVENT_MAP = {
@@ -64,6 +78,7 @@ def setup_psi4(
     scratch_dir: Optional[str] = None
 ):
     """Configures global Psi4 runtime settings and scratch directory."""
+    _require_psi4()
     psi4.set_memory(memory)
     psi4.set_num_threads(threads)
     psi4.set_options({"basis": basis})
@@ -92,6 +107,8 @@ def setup_psi4(
 
 def close_psi4():
     """Flushes and releases Psi4 output files and caches (important on Windows)."""
+    if psi4 is None:
+        return
     try:
         psi4.core.close_outfile()
     except Exception:
@@ -126,8 +143,15 @@ def cleanup_psi4_residual_files(directory: str):
                 pass
 
 
+def _is_missing_dftd3_error(err: Exception) -> bool:
+    """Returns True only when Psi4 fails due to a missing external dftd3 executable."""
+    msg = str(err).lower()
+    return ("dftd3" in msg) or ("s-dftd3" in msg) or ("empirical dispersion" in msg)
+
+
 def configure_solvent_pcm(solvent: Optional[str]):
     """Configures implicit solvent model (IEFPCM) in Psi4 if requested."""
+    _require_psi4()
     if not solvent or solvent.strip().lower() in ["none", "gas", "vacuum", ""]:
         psi4.set_options({"pcm": False})
         return
@@ -214,6 +238,7 @@ def run_psi4_calculation(
     solvent model, thermochemical temperature, imaginary frequency validation,
     and coordinate units.
     """
+    _require_psi4()
     try:
         # Correctly parse standard XYZ block (Line 0: natoms, Line 1: comment/empty, Line 2+: atoms)
         raw_lines = xyz_block.splitlines()
@@ -226,6 +251,13 @@ def run_psi4_calculation(
         geom_input = f"{charge} {multiplicity}\n{coords_str}\nsymmetry c1\nunits angstrom"
 
         mol = psi4.geometry(geom_input)
+
+        # Reset global Psi4 options so previous tasks in the same worker cannot leak
+        # pcm/t/g_convergence/cubeprop_* state into subsequent calculations.
+        try:
+            psi4.core.clean_options()
+        except Exception:
+            pass
 
         # Configure reference wavefunction explicitly (Psi4 maps uhf->UKS, rhf->RKS for DFT)
         grid_key = (dft_grid_preset or "balanced").strip().lower()
@@ -247,6 +279,11 @@ def run_psi4_calculation(
 
         # Configure solvent if specified
         configure_solvent_pcm(solvent)
+        if solvent and solvent.strip().lower() not in ("none", "gas", "vacuum", "") and not sp_only:
+            logger.warning(
+                "Psi4 IEFPCM does not support analytic gradients; geometry optimization will use finite differences. "
+                "Consider optimizing in gas phase and applying implicit solvation in the SP refinement stage."
+            )
 
         # Execute calculation
         requested_method = method.lower().strip()
@@ -267,7 +304,7 @@ def run_psi4_calculation(
             try:
                 energy_hartree, freq_wfn = psi4.frequency(effective_method, molecule=mol, return_wfn=True)
             except Exception as err:
-                if "dftd3" in str(err).lower() or "resourceerror" in str(err).lower():
+                if _is_missing_dftd3_error(err):
                     if not allow_method_fallback:
                         raise RuntimeError(
                             f"Method '{requested_method}' requires external 'dftd3' program which is unavailable, "
@@ -293,7 +330,7 @@ def run_psi4_calculation(
                     energy_hartree, wfn = psi4.optimize(effective_method, molecule=mol, return_wfn=True)
             except Exception as err:
                 # Handle missing external dispersion programs (e.g. s-dftd3)
-                if "dftd3" in str(err).lower() or "resourceerror" in str(err).lower():
+                if _is_missing_dftd3_error(err):
                     if not allow_method_fallback:
                         raise RuntimeError(
                             f"Method '{requested_method}' requires external 'dftd3' program which is unavailable, "
@@ -432,7 +469,8 @@ def run_psi4_calculation(
 
     except Exception as e:
         logger.warning(f"Error during Psi4 calculation for conformer {conf_id}: {repr(e)}")
-        psi4.core.clean()
+        if psi4 is not None:
+            psi4.core.clean()
         return None
 
 
@@ -448,6 +486,7 @@ def generate_orbital_cube(
     allow_method_fallback: bool = True,
 ) -> Optional[Dict[str, Any]]:
     """Generates 3D volumetric grid (Gaussian Cube) for a molecular orbital (HOMO, LUMO, etc.)."""
+    _require_psi4()
     try:
         devnull = "nul" if os.name == "nt" else "/dev/null"
         try:
@@ -465,6 +504,10 @@ def generate_orbital_cube(
         geom_input = f"{charge} {multiplicity}\n{coords_str}\nsymmetry c1\nunits angstrom"
 
         mol = psi4.geometry(geom_input)
+        try:
+            psi4.core.clean_options()
+        except Exception:
+            pass
         psi4.set_options({
             "basis": basis,
             "reference": "uhf" if multiplicity > 1 else "rhf",
@@ -476,7 +519,7 @@ def generate_orbital_cube(
         try:
             _, wfn = psi4.energy(effective_method, molecule=mol, return_wfn=True)
         except Exception as err:
-            if "dftd3" in str(err).lower() or "resourceerror" in str(err).lower():
+            if _is_missing_dftd3_error(err):
                 if not allow_method_fallback:
                     raise RuntimeError(
                         f"Method '{requested_method}' requires external 'dftd3' program which is unavailable, "
@@ -553,5 +596,6 @@ def generate_orbital_cube(
 
     except Exception as e:
         logger.warning(f"Error during 3D orbital cube generation: {repr(e)}")
-        psi4.core.clean()
+        if psi4 is not None:
+            psi4.core.clean()
         return None

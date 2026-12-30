@@ -18,6 +18,7 @@ dependencies:
   - plotly
   - py3dmol
   - pytest
+  - pytest-cov
   - ruff
   - pip
   - pip:

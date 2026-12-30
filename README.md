@@ -77,12 +77,23 @@ Evaluated on a 12-vCPU Linux server (`ProLiant`, `balanced` grid) across 5 physi
   * ***n*-Hexane:** `3022.1 s` (`Seq 1w×12t tight`) → **`622.9 s`** (`Par 3-Tier + Opt//SP`, 5 workers) — **4.85× speedup**.
   * **Ibuprofen:** `49318.4 s` (`13.7 h`, `Seq 1w×12t tight`) → **`5870.0 s`** (`1.6 h`, `Par 3-Tier + Opt//SP`, 4 workers) — **8.40× speedup** while simultaneously upgrading the final electronic energy level to `ωB97X-D/def2-SVP//B3LYP`.
 
+### 3. Three-Way Open-Source Comparison & Chemical Case Studies (`v1.3.0`)
+
+* **Controlled Three-Way Comparison (`Energyinator 3-Tier Opt//SP` vs `CREST 3.0.2` vs `AQME 1.6.0`, 6 threads, `ωB97X-D/def2-SVP` SP reference):** Evaluated at a common DFT single-point level across *n*-pentane, *n*-hexane, aspirin, and ibuprofen, Energyinator delivers the lowest-energy conformer on all 4 systems. On **ibuprofen**, Energyinator completes the full 5-conformer DFT `Opt // SP` pipeline in **6632.1 s** vs **6461.2 s** for semiempirical CREST alone and **7734.4 s** for CREST + 1 DFT Opt/SP (**14.3% faster**), resolving the `+1.740 kcal/mol` gap into `+1.526 kcal/mol` geometry relaxation and `+0.213 kcal/mol` true conformer re-ranking (`RMSD = 1.806 Å`).
+* **Beyond-Benchmark Chemical Case Studies:** Polar IEFPCM solvation shifts **1,2-dichloroethane** from *anti* (18.9% *gauche* in gas) to *gauche* (**71.9%** in water, **71.0%** in DMSO). Harmonic frequency checks confirm true minima for protonated ethanolamine (`[NH3+]CCO`, `+1`, `ν₁ = 206.3 cm⁻¹`, `NH···O = 1.989 Å`) and the open-shell 2-hydroxyethyl radical (`OC[CH2]`, UKS doublet, `ν₁ = 153.9 cm⁻¹`), and the 3-tier `Opt // SP` pipeline characterizes **dopamine** (5 unique DFT conformers).
+
 ```bash
 # Fast smoke test (accuracy + speedup + scaling + 4 figures)
 python -m benchmarks.run_all --preset quick
 
 # Standard publication-grade benchmark (resumable checkpoints)
 python -m benchmarks.run_all --preset standard --memory "8 GB"
+
+# Three-way open-source comparison (Energyinator vs CREST vs AQME)
+python -m benchmarks.compare_tools --preset standard --tools energyinator_3tier_sp,crest_gfn2,aqme_rdkit --threads 6 --workers 2 --memory "4 GB"
+
+# Beyond-benchmark chemical case studies (solvation, cation, radical, dopamine)
+python -m benchmarks.run_case_studies --threads 6 --workers 2 --memory "4 GB"
 ```
 
 ---
@@ -112,6 +123,26 @@ cd energy-inator
 conda env create --prefix .\.venv -f environment.yml
 conda activate .\.venv
 pip install --no-deps -e .
+```
+
+### Docker (Linux / macOS / Windows / Servers)
+Run the full RDKit + GFN-xTB + Psi4 + Streamlit stack without local Conda setup:
+
+```bash
+# Start the Streamlit Molecular Studio on http://localhost:8501
+docker compose up -d
+
+# Or build and run manually
+docker build -t energyinator .
+docker run --rm -p 8501:8501 -v ./output:/app/output energyinator
+
+# Run CLI calculations with persistent outputs
+docker run --rm -v ./output:/app/output energyinator \
+  energyinator "CCCC" -n 30 -m b3lyp -b "6-31G(d)" -o /app/output
+
+# Run the benchmark suite inside Docker
+docker run --rm -v ./benchmarks/results:/app/benchmarks/results energyinator \
+  python -m benchmarks.run_all --preset quick
 ```
 
 *(Optional)* Verify your installation:
@@ -212,6 +243,9 @@ energy-inator/
 ├── benchmarks/       # Literature conformational accuracy, 3-tier speedup, and parallel scaling suite + figure generator
 ├── tests/            # Automated pytest unit and integration suite
 ├── app_gui.py        # Streamlit entrypoint
+├── AGENTS.md         # Engineering and scientific invariants for AI coding agents
+├── Dockerfile        # Micromamba container image (RDKit + GFN-xTB + Psi4 + GUI)
+├── docker-compose.yml # Local/server Compose config for GUI and CLI profiles
 ├── environment.yml   # Conda / Mamba environment specification
 ├── pyproject.toml    # Package metadata, scripts, pytest & ruff configuration
 └── CITATION.cff      # Machine-readable citation metadata
@@ -226,7 +260,7 @@ python -m pytest -v
 
 ## How to Cite
 
-If you use **Energyinator** in research, education, or publications, please cite the **ChemRxiv preprint (v1)** ([10.26434/chemrxiv.15015206/v1](https://doi.org/10.26434/chemrxiv.15015206/v1)) and/or the software archive using [CITATION.cff](CITATION.cff). For software reproducibility, the BibTeX entry below cites the specific **v1.2.1** version DOI ([10.5281/zenodo.25700752](https://doi.org/10.5281/zenodo.25700752)); to refer to the latest release across all versions, use the **Concept DOI** ([10.5281/zenodo.25699450](https://doi.org/10.5281/zenodo.25699450)).
+If you use **Energyinator** in research, education, or publications, please cite the **ChemRxiv preprint (v1)** ([10.26434/chemrxiv.15015206/v1](https://doi.org/10.26434/chemrxiv.15015206/v1)) and/or the software archive using [CITATION.cff](CITATION.cff). The BibTeX entry below cites the **Concept DOI** ([10.5281/zenodo.25699450](https://doi.org/10.5281/zenodo.25699450)), which always resolves to the latest Zenodo release (for reproducibility against the earlier **v1.2.1** snapshot, use [10.5281/zenodo.25700752](https://doi.org/10.5281/zenodo.25700752)).
 
 ```bibtex
 @article{zanardi2026energyinator_preprint,
@@ -242,10 +276,10 @@ If you use **Energyinator** in research, education, or publications, please cite
 @software{zanardi2026energyinator,
   author       = {Zanardi, Filippo},
   title        = {Energyinator: Hybrid 3-Tier Framework for Conformational Sampling, Semiempirical Screening (GFN-xTB), and Quantum Chemistry (Psi4)},
-  version      = {1.2.1},
+  version      = {1.3.0},
   year         = {2026},
   publisher    = {Zenodo},
-  doi          = {10.5281/zenodo.25700752},
+  doi          = {10.5281/zenodo.25699450},
   license      = {MIT},
   url          = {https://github.com/sirfilips/energy-inator}
 }

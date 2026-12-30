@@ -132,7 +132,8 @@ def generate_conformers_rdkit(
     mol: Chem.Mol,
     n_conformers: int = 50,
     rmsd_threshold: float = 0.2,
-    random_seed: int = 42
+    random_seed: int = 42,
+    num_threads: int = 0
 ) -> List[int]:
     """Generates initial 3D conformers using RDKit's ETKDGv3 algorithm with multithreading."""
     logger.info(
@@ -140,10 +141,11 @@ def generate_conformers_rdkit(
         f"(RMSD threshold: {rmsd_threshold} Å, seed: {random_seed})..."
     )
 
+    eff_threads = max(0, int(num_threads))
     params = AllChem.ETKDGv3()
     params.pruneRmsThresh = float(rmsd_threshold)
     params.randomSeed = int(random_seed)
-    params.numThreads = 0  # Use all available CPU cores
+    params.numThreads = eff_threads
 
     conf_ids = list(AllChem.EmbedMultipleConfs(mol, numConfs=int(n_conformers), params=params))
 
@@ -157,7 +159,7 @@ def generate_conformers_rdkit(
             randomSeed=int(random_seed),
             useExpTorsionAnglePrefs=True,
             useBasicKnowledge=True,
-            numThreads=0
+            numThreads=eff_threads
         ))
 
     if not conf_ids:
@@ -170,7 +172,8 @@ def generate_conformers_rdkit(
 def optimize_force_field(
     mol: Chem.Mol,
     conf_ids: List[int],
-    force_field: str = "mmff94"
+    force_field: str = "mmff94",
+    num_threads: int = 0
 ) -> Tuple[List[Tuple[int, float]], str]:
     """Optimizes all conformers using MMFF94/MMFF94s or UFF.
 
@@ -182,6 +185,7 @@ def optimize_force_field(
     ff_choice = force_field.lower().strip()
     effective_ff = ff_choice
     results = []
+    eff_threads = max(0, int(num_threads))
 
     use_mmff = ff_choice in ["mmff94", "mmff94s"]
     mmff_variant = "MMFF94s" if ff_choice == "mmff94s" else "MMFF94"
@@ -191,7 +195,7 @@ def optimize_force_field(
             logger.info(f"Optimizing conformers with {mmff_variant} force field (multithreaded)...")
             try:
                 # Parallel optimization across all conformers
-                AllChem.MMFFOptimizeMoleculeConfs(mol, mmffVariant=mmff_variant, numThreads=0, maxIters=500)
+                AllChem.MMFFOptimizeMoleculeConfs(mol, mmffVariant=mmff_variant, numThreads=eff_threads, maxIters=500)
                 mmff_props = AllChem.MMFFGetMoleculeProperties(mol, mmffVariant=mmff_variant)
                 for cid in conf_ids:
                     ff = AllChem.MMFFGetMoleculeForceField(mol, mmff_props, confId=cid)
@@ -210,7 +214,7 @@ def optimize_force_field(
     if not use_mmff:
         effective_ff = "uff"
         logger.info("Optimizing conformers with Universal Force Field (UFF) (multithreaded)...")
-        AllChem.UFFOptimizeMoleculeConfs(mol, numThreads=0, maxIters=500)
+        AllChem.UFFOptimizeMoleculeConfs(mol, numThreads=eff_threads, maxIters=500)
         for cid in conf_ids:
             try:
                 ff = AllChem.UFFGetMoleculeForceField(mol, confId=cid)

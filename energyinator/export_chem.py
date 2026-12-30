@@ -12,7 +12,6 @@ import platform
 from datetime import datetime
 from typing import Dict, Any, List, Optional
 import rdkit
-import psi4
 
 from energyinator import __version__
 from energyinator.models import ConformerResult, CalculationResult
@@ -200,6 +199,13 @@ def generate_run_recipe(
     extra_metadata: Optional[Dict[str, Any]] = None
 ) -> Dict[str, Any]:
     """Generates a FAIR-compliant, reproducible execution recipe capturing exact software versions and run parameters."""
+    psi4_ver = None
+    try:
+        import psi4
+        psi4_ver = getattr(psi4, "__version__", "unknown")
+    except Exception:
+        psi4_ver = None
+
     xtb_ver = None
     try:
         from energyinator.xtb import get_xtb_version, is_xtb_available
@@ -217,7 +223,7 @@ def generate_run_recipe(
             "release": platform.release(),
             "python_version": sys.version.split()[0],
             "rdkit_version": getattr(rdkit, "__version__", "unknown"),
-            "psi4_version": getattr(psi4, "__version__", "unknown"),
+            "psi4_version": psi4_ver,
             "xtb_version": xtb_ver,
         },
         "target_molecule": {

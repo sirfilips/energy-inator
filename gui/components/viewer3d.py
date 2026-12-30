@@ -3,8 +3,15 @@
 import json
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
-import py3Dmol
-import streamlit.components.v1 as components
+try:
+    import py3Dmol
+except ImportError:
+    py3Dmol = None
+
+try:
+    import streamlit.components.v1 as components
+except ImportError:
+    components = None
 from energyinator.geometry import (
     parse_xyz,
     format_xyz,
@@ -27,6 +34,8 @@ def render_3d_mol(
     height: int = 580
 ):
     """Generates and renders an interactive WebGL 3D molecular viewer with py3Dmol."""
+    if py3Dmol is None or components is None:
+        raise ImportError("py3Dmol and streamlit are required for 3D viewer rendering.")
     view = py3Dmol.view(width=None, height=height)
     view.addModel(xyz_str, "xyz")
 
@@ -79,6 +88,8 @@ def render_3d_mol(
 
 def render_3d_mol_overlay(ref_xyz_str: str, active_xyz_str: str, height: int = 580):
     """Renders two overlaid conformers in 3D: reference in semitransparent cyan, active aligned in CPK."""
+    if py3Dmol is None or components is None:
+        raise ImportError("py3Dmol and streamlit are required for 3D viewer rendering.")
     aligned_active = kabsch_align_xyz(ref_xyz_str, active_xyz_str)
     view = py3Dmol.view(width=None, height=height)
 
@@ -447,6 +458,8 @@ def render_interactive_pes_viewer(
     height: int = 540
 ):
     """Renders the synchronized Plotly PES curve + 3Dmol.js conformer viewer in Streamlit."""
+    if components is None:
+        raise ImportError("streamlit is required for interactive viewer rendering.")
     html = build_interactive_pes_html(
         angles=angles,
         delta_kcalmol=delta_kcalmol,
@@ -859,6 +872,8 @@ def render_interactive_ring_viewer(
     height: int = 540
 ):
     """Renders the synchronized Plotly ring inversion/puckering plot + 3Dmol.js viewer in Streamlit."""
+    if components is None:
+        raise ImportError("streamlit is required for interactive viewer rendering.")
     html = build_interactive_ring_html(
         coords_x=coords_x,
         delta_kcalmol=delta_kcalmol,
