@@ -87,6 +87,7 @@ TOOL_LABELS: Dict[str, str] = {
     "energyinator_3tier": "Energyinator (3-Tier)",
     "energyinator_3tier_sp": "Energyinator (3-Tier Opt//SP)",
     "crest_gfn2": "CREST (GFN2-xTB)",
+    "aqme_rdkit": "AQME (RDKit/MMFF94)",
 }
 
 SUPPORTED_TOOLS = tuple(TOOL_LABELS.keys())
@@ -178,6 +179,46 @@ def get_crest_version(crest_bin: str) -> Optional[str]:
                 return m.group(1)
         m = re.search(r"([0-9]+\.[0-9]+\.[0-9]+)", out)
         return m.group(1) if m else None
+    except Exception:
+        return None
+
+
+def detect_aqme_python(explicit_path: Optional[str] = None) -> Optional[str]:
+    """Locates a Python interpreter with ``aqme`` installed."""
+    if explicit_path:
+        cand = Path(explicit_path)
+        return str(cand) if cand.is_file() else None
+
+    exe_path = Path(sys.executable).resolve()
+    candidates = [
+        exe_path.parent.parent.parent / "aqme" / "bin" / "python",
+        exe_path.parent.parent.parent / "aqme" / "python.exe",
+    ]
+    for cand in candidates:
+        if cand.is_file():
+            return str(cand)
+
+    try:
+        import importlib.util
+        if importlib.util.find_spec("aqme") is not None:
+            return sys.executable
+    except Exception:
+        pass
+    return None
+
+
+def get_aqme_version(aqme_python: str) -> Optional[str]:
+    """Queries the installed AQME version via importlib.metadata."""
+    try:
+        proc = subprocess.run(
+            [aqme_python, "-c", "import importlib.metadata as m; print(m.version('aqme'))"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        ver = (proc.stdout or "").strip()
+        return ver if proc.returncode == 0 and ver else None
     except Exception:
         return None
 
@@ -327,6 +368,7 @@ def run_energyinator_adapter(
 ) -> Dict[str, Any]:
     """Runs an Energyinator pipeline variant with optional persistent conformer checkpointing."""
     from contextlib import nullcontext
+    import threading
     from energyinator.config import CalculationConfig
     from energyinator.pipeline import run_pipeline
 
@@ -373,11 +415,28 @@ def run_energyinator_adapter(
         )
 
         t0 = time.perf_counter()
-        peak_before_mb = _sample_tree_rss_mb(os.getpid())
+        peak_lock = threading.Lock()
+        peak_rss_box = [_sample_tree_rss_mb(os.getpid())]
+        stop_evt = threading.Event()
+        my_pid = os.getpid()
+
+        def _poll_rss() -> None:
+            while not stop_evt.is_set():
+                sample = _sample_tree_rss_mb(my_pid)
+                with peak_lock:
+                    if sample > peak_rss_box[0]:
+                        peak_rss_box[0] = sample
+                stop_evt.wait(0.25)
+
+        monitor = threading.Thread(target=_poll_rss, daemon=True)
+        monitor.start()
         try:
             res = run_pipeline(cfg)
+            stop_evt.set()
+            monitor.join(timeout=2.0)
             elapsed_s = round(float(res.elapsed_time or (time.perf_counter() - t0)), 2)
-            peak_ram_mb = round(max(peak_before_mb, _sample_tree_rss_mb(os.getpid())), 1)
+            with peak_lock:
+                peak_ram_mb = round(max(peak_rss_box[0], _sample_tree_rss_mb(my_pid)), 1)
             energies = [c.dft_energy_hartree for c in res.conformers if c.dft_energy_hartree is not None]
             return {
                 "tool": variant,
@@ -394,13 +453,17 @@ def run_energyinator_adapter(
                 "error_message": None,
             }
         except Exception as err:
+            stop_evt.set()
+            monitor.join(timeout=2.0)
+            with peak_lock:
+                peak_ram_mb = round(max(peak_rss_box[0], _sample_tree_rss_mb(my_pid)), 1)
             return {
                 "tool": variant,
                 "tool_label": TOOL_LABELS[variant],
                 "tool_version": energyinator.__version__,
                 "status": "ERROR",
                 "elapsed_s": round(time.perf_counter() - t0, 2),
-                "peak_ram_mb": round(max(peak_before_mb, _sample_tree_rss_mb(os.getpid())), 1),
+                "peak_ram_mb": peak_ram_mb,
                 "resumed_partial": bool(had_prior_ckpts),
                 "n_confs_generated": None,
                 "n_confs_within_3kcal": None,
@@ -416,7 +479,9 @@ def run_crest_adapter(
     threads: int,
     seed: int = 42,
     crest_bin: Optional[str] = None,
+    aqme_python: Optional[str] = None,
     timeout_s: Optional[int] = None,
+    scratch_base: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Runs CREST (GFN2-xTB) in an isolated temporary directory with monitoring."""
     resolved_bin = detect_crest_binary(crest_bin)
@@ -437,8 +502,11 @@ def run_crest_adapter(
 
     crest_ver = get_crest_version(resolved_bin)
     eff_timeout = timeout_s if timeout_s is not None else pcfg.get("timeout_s")
+    tmp_parent = str(scratch_base) if scratch_base else None
+    if tmp_parent:
+        Path(tmp_parent).mkdir(parents=True, exist_ok=True)
 
-    with tempfile.TemporaryDirectory(prefix=f"cmp_crest_{mol_spec['id']}_") as td:
+    with tempfile.TemporaryDirectory(prefix=f"cmp_crest_{mol_spec['id']}_", dir=tmp_parent) as td:
         work_dir = Path(td)
         start_xyz = build_initial_xyz(mol_spec["smiles"], seed=seed)
         input_path = work_dir / "input.xyz"
@@ -516,6 +584,120 @@ def run_crest_adapter(
         }
 
 
+def run_aqme_adapter(
+    mol_spec: Dict[str, Any],
+    pcfg: Dict[str, Any],
+    threads: int,
+    seed: int = 42,
+    aqme_python: Optional[str] = None,
+    timeout_s: Optional[int] = None,
+    scratch_base: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Runs AQME CSEARCH (RDKit/MMFF94 backend) in an isolated directory."""
+    resolved_py = detect_aqme_python(aqme_python)
+    if not resolved_py:
+        return {
+            "tool": "aqme_rdkit",
+            "tool_label": TOOL_LABELS["aqme_rdkit"],
+            "tool_version": None,
+            "status": "MISSING_TOOL",
+            "elapsed_s": 0.0,
+            "peak_ram_mb": 0.0,
+            "n_confs_generated": None,
+            "n_confs_within_3kcal": None,
+            "native_energy_hartree": None,
+            "best_xyz": None,
+            "error_message": "AQME Python environment not found (pass --aqme-python or install in an 'aqme' conda env).",
+        }
+
+    aqme_ver = get_aqme_version(resolved_py)
+    eff_timeout = timeout_s if timeout_s is not None else pcfg.get("timeout_s")
+    tmp_parent = str(scratch_base) if scratch_base else None
+    if tmp_parent:
+        Path(tmp_parent).mkdir(parents=True, exist_ok=True)
+
+    with tempfile.TemporaryDirectory(prefix=f"cmp_aqme_{mol_spec['id']}_", dir=tmp_parent) as td:
+        work_dir = Path(td)
+        runner_code = (
+            "import json, glob\n"
+            "from pathlib import Path\n"
+            "from aqme.csearch import csearch\n"
+            "from rdkit import Chem\n"
+            "from rdkit.Chem import AllChem\n"
+            f"csearch(smi={mol_spec['smiles']!r}, name={mol_spec['id']!r}, program='rdkit', "
+            f"ewin_csearch={float(pcfg['ewin_kcal'])}, sample={int(pcfg['n_conformers'])}, "
+            f"seed={int(seed)})\n"
+            "sdfs = sorted(glob.glob('**/*.sdf', recursive=True))\n"
+            "entries = []\n"
+            "for sp in sdfs:\n"
+            "    suppl = Chem.SDMolSupplier(sp, removeHs=False)\n"
+            "    for m in suppl:\n"
+            "        if m is None:\n"
+            "            continue\n"
+            "        e = None\n"
+            "        props = m.GetPropsAsDict()\n"
+            "        for key in ('Energy', 'energy', 'MMFF94_ENERGY', 'E_rel'):\n"
+            "            if key in props:\n"
+            "                try:\n"
+            "                    e = float(props[key])\n"
+            "                    break\n"
+            "                except Exception:\n"
+            "                    pass\n"
+            "        if e is None and AllChem.MMFFHasAllMoleculeParams(m):\n"
+            "            mp = AllChem.MMFFGetMoleculeProperties(m, mmffVariant='MMFF94')\n"
+            "            ff = AllChem.MMFFGetMoleculeForceField(m, mp, confId=0)\n"
+            "            if ff is not None:\n"
+            "                e = float(ff.CalcEnergy())\n"
+            "        entries.append({'energy_kcal': e, 'xyz': Chem.MolToXYZBlock(m)})\n"
+            "Path('_aqme_parsed.json').write_text(json.dumps(entries), encoding='utf-8')\n"
+        )
+        cmd = [resolved_py, "-c", runner_code]
+        env = os.environ.copy()
+        env["OMP_NUM_THREADS"] = str(max(1, int(threads)))
+        proc_res = _run_subprocess_monitored(cmd, cwd=work_dir, env=env, timeout_s=eff_timeout)
+        status = proc_res["status"]
+
+        best_xyz: Optional[str] = None
+        native_e: Optional[float] = None
+        n_total: Optional[int] = None
+        n_win3: Optional[int] = None
+        err_msg: Optional[str] = None
+
+        parsed_file = work_dir / "_aqme_parsed.json"
+        if status == "OK" and parsed_file.exists():
+            entries = json.loads(parsed_file.read_text(encoding="utf-8"))
+            n_total = len(entries)
+            with_e = [x for x in entries if x.get("energy_kcal") is not None]
+            if with_e:
+                with_e.sort(key=lambda x: x["energy_kcal"])
+                e_min_kcal = float(with_e[0]["energy_kcal"])
+                native_e = e_min_kcal / HARTREE_TO_KCALMOL
+                best_xyz = with_e[0]["xyz"]
+                n_win3 = sum(1 for x in with_e if (float(x["energy_kcal"]) - e_min_kcal) <= 3.0 + 1e-9)
+            elif entries:
+                best_xyz = entries[0]["xyz"]
+            if best_xyz is None:
+                status = "ERROR"
+                err_msg = "AQME exited 0 but produced no conformers in SDF output."
+        else:
+            tail = (proc_res.get("stderr_tail") or proc_res.get("stdout_tail") or "").strip()
+            err_msg = f"AQME ended with {status} (rc={proc_res['returncode']}). {tail[-300:]}"
+
+        return {
+            "tool": "aqme_rdkit",
+            "tool_label": TOOL_LABELS["aqme_rdkit"],
+            "tool_version": aqme_ver,
+            "status": status,
+            "elapsed_s": proc_res["elapsed_s"],
+            "peak_ram_mb": proc_res["peak_ram_mb"],
+            "n_confs_generated": n_total,
+            "n_confs_within_3kcal": n_win3,
+            "native_energy_hartree": native_e,
+            "best_xyz": best_xyz,
+            "error_message": err_msg,
+        }
+
+
 def evaluate_reference_dft(
     smiles: str,
     xyz_str: str,
@@ -524,11 +706,16 @@ def evaluate_reference_dft(
     threads: int,
     memory: str,
     dft_grid_preset: str,
+    scratch_base: Optional[Path] = None,
 ) -> Optional[float]:
     """Evaluates a single-point Psi4 DFT reference energy on a conformer geometry."""
     from energyinator.quantum import close_psi4, run_psi4_calculation, setup_psi4
 
-    with tempfile.TemporaryDirectory(prefix="cmp_ref_") as td:
+    tmp_parent = str(scratch_base) if scratch_base else None
+    if tmp_parent:
+        Path(tmp_parent).mkdir(parents=True, exist_ok=True)
+
+    with tempfile.TemporaryDirectory(prefix="cmp_ref_", dir=tmp_parent) as td:
         setup_psi4(memory=memory, threads=int(threads), basis=ref_basis, scratch_dir=td)
         try:
             res = run_psi4_calculation(
@@ -662,6 +849,7 @@ def run_comparison_benchmark(
     memory: str = "4 GB",
     dft_grid_preset: str = "balanced",
     crest_bin: Optional[str] = None,
+    aqme_python: Optional[str] = None,
     timeout_s: Optional[int] = None,
     ref_method: Optional[str] = None,
     ref_basis: Optional[str] = None,
@@ -687,6 +875,8 @@ def run_comparison_benchmark(
     out_path = Path(output_dir or f"benchmarks/results/compare_{preset}")
     ckpt_dir = out_path / "checkpoints" / "comparison"
     ckpt_dir.mkdir(parents=True, exist_ok=True)
+    scratch_base = out_path / "_scratch"
+    scratch_base.mkdir(parents=True, exist_ok=True)
 
     ref_label = "skipped (native)" if skip_ref_eval else f"{eff_ref_method}/{eff_ref_basis}"
     print("=" * 76)
@@ -747,6 +937,17 @@ def run_comparison_benchmark(
                     seed=seed,
                     crest_bin=crest_bin,
                     timeout_s=eff_timeout,
+                    scratch_base=scratch_base,
+                )
+            elif tool_name == "aqme_rdkit":
+                res = run_aqme_adapter(
+                    mol_spec=mol_spec,
+                    pcfg=pcfg,
+                    threads=eff_threads,
+                    seed=seed,
+                    aqme_python=aqme_python,
+                    timeout_s=eff_timeout,
+                    scratch_base=scratch_base,
                 )
             else:
                 work_dir = ckpt_dir / "energyinator_work" / f"{mol_spec['id']}__{tool_name}"
@@ -773,6 +974,7 @@ def run_comparison_benchmark(
                         threads=eff_threads,
                         memory=memory,
                         dft_grid_preset=dft_grid_preset,
+                        scratch_base=scratch_base,
                     )
                 except Exception as err:
                     res["error_message"] = f"Reference DFT SP failed: {err}"
@@ -828,6 +1030,7 @@ def run_comparison_benchmark(
     with open(out_path / "comparison_table.tex", "w", encoding="utf-8") as f:
         f.write(generate_comparison_latex(df, preset, ref_label))
 
+    shutil.rmtree(scratch_base, ignore_errors=True)
     print("-" * 76)
     print(f"Saved comparison reports to: {out_path}")
     return df
@@ -849,6 +1052,7 @@ def main() -> int:
     parser.add_argument("--memory", type=str, default="4 GB")
     parser.add_argument("--grid-preset", choices=["fast", "balanced", "tight"], default="balanced")
     parser.add_argument("--crest-bin", type=str, default=None)
+    parser.add_argument("--aqme-python", type=str, default=None)
     parser.add_argument("--timeout-s", type=int, default=None)
     parser.add_argument("--ref-method", type=str, default=None)
     parser.add_argument("--ref-basis", type=str, default=None)
@@ -874,6 +1078,7 @@ def main() -> int:
         memory=args.memory,
         dft_grid_preset=args.grid_preset,
         crest_bin=args.crest_bin,
+        aqme_python=args.aqme_python,
         timeout_s=args.timeout_s,
         ref_method=args.ref_method,
         ref_basis=args.ref_basis,

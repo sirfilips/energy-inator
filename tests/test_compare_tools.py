@@ -311,3 +311,40 @@ def test_reuse_ok_checkpoints_and_reject_failed_or_mismatched(tmp_path, monkeypa
     row_new = df[(df["molecule_id"] == "n_hexane") & (df["tool"] == "energyinator_3tier")].iloc[0]
     assert row_new["workers_used"] == 2
     assert row_new["memory_budget"] == "4 GB"
+
+
+def test_aqme_adapter_missing_and_mocked_success(monkeypatch):
+    import json
+
+    mol_spec = {"id": "n_butane", "name": "n-Butane", "smiles": "CCCC", "n_rotors": 1}
+    monkeypatch.setattr(ct, "detect_aqme_python", lambda explicit_path=None: None)
+    missing = ct.run_aqme_adapter(mol_spec, ct.COMPARISON_PRESETS["quick"], threads=2)
+    assert missing["status"] == "MISSING_TOOL"
+
+    monkeypatch.setattr(ct, "detect_aqme_python", lambda explicit_path=None: "/mock/aqme/python")
+    monkeypatch.setattr(ct, "get_aqme_version", lambda py: "1.6.0")
+
+    def fake_run(cmd, cwd, env, timeout_s=None, poll_interval_s=0.25):
+        entries = [
+            {"energy_kcal": -5.0, "xyz": SAMPLE_BUTANE_XYZ},
+            {"energy_kcal": -3.5, "xyz": SAMPLE_BUTANE_XYZ_2},
+            {"energy_kcal": 0.5, "xyz": SAMPLE_BUTANE_XYZ_3},
+        ]
+        (Path(cwd) / "_aqme_parsed.json").write_text(json.dumps(entries), encoding="utf-8")
+        return {
+            "status": "OK",
+            "returncode": 0,
+            "elapsed_s": 0.4,
+            "peak_ram_mb": 95.0,
+            "stdout_tail": "",
+            "stderr_tail": "",
+        }
+
+    monkeypatch.setattr(ct, "_run_subprocess_monitored", fake_run)
+    res = ct.run_aqme_adapter(mol_spec, ct.COMPARISON_PRESETS["quick"], threads=2)
+    assert res["status"] == "OK"
+    assert res["tool_version"] == "1.6.0"
+    assert res["n_confs_generated"] == 3
+    assert res["n_confs_within_3kcal"] == 2
+    assert res["native_energy_hartree"] == (-5.0 / HARTREE_TO_KCALMOL)
+    assert res["best_xyz"] == SAMPLE_BUTANE_XYZ

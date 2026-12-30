@@ -88,6 +88,34 @@ def format_memory_mb(mb: int) -> str:
     return f"{safe_mb} MB"
 
 
+def recommend_psi4_worker_profile(
+    stage: str,
+    basis: str,
+    method: str,
+    total_threads: int,
+) -> Tuple[int, int]:
+    """Recommends (min_mem_per_worker_mb, prefer_threads_per_worker) for a Psi4 stage.
+
+    Heavy stages (SP refinement, frequencies, MP2, or TZ/diffuse/def2-SVP bases) allocate
+    more memory per worker and prefer >=2 threads per worker when CPU budget allows,
+    reducing duplicated process RSS and improving DF-SCF/BLAS cache locality.
+    """
+    stage_l = (stage or "").lower().strip()
+    basis_l = (basis or "").lower().strip()
+    method_l = (method or "").lower().strip()
+    heavy = (
+        stage_l in ("sp_refine", "direct_sp_refine", "freq", "direct_freq")
+        or "tz" in basis_l
+        or "aug" in basis_l
+        or "def2-svp" in basis_l
+        or "mp2" in method_l
+    )
+    if heavy:
+        tpw = 2 if int(total_threads) >= 4 else 1
+        return 1536, tpw
+    return 1024, 1
+
+
 def plan_parallel_execution(
     n_tasks: int,
     total_threads: int,
@@ -96,6 +124,7 @@ def plan_parallel_execution(
     min_mem_per_worker_mb: int = 1024,
     prefer_threads_per_worker: int = 1,
     clamp_to_physical: bool = True,
+    worker_overhead_mb: int = 0,
 ) -> Tuple[int, int, str]:
     """Plans (n_workers, threads_per_worker, worker_memory_str) for multi-conformer batches.
 
@@ -109,6 +138,7 @@ def plan_parallel_execution(
     total_mem_mb = parse_memory_mb(total_memory)
     min_mem_mb = max(128, int(min_mem_per_worker_mb))
     prefer_tpw = max(1, int(prefer_threads_per_worker))
+    overhead_mb = max(0, int(worker_overhead_mb))
 
     if max_workers is None and clamp_to_physical:
         phys_cores = detect_cpu_topology()["physical_cores"]
@@ -119,7 +149,7 @@ def plan_parallel_execution(
     if n_tasks <= 1 or (max_workers is not None and max_workers <= 1):
         return 1, effective_threads, format_memory_mb(total_mem_mb)
 
-    max_by_mem = max(1, total_mem_mb // min_mem_mb)
+    max_by_mem = max(1, total_mem_mb // (min_mem_mb + overhead_mb))
 
     if max_workers is None:
         max_by_threads = max(1, effective_threads // prefer_tpw)
@@ -129,7 +159,10 @@ def plan_parallel_execution(
 
     n_workers = max(1, int(n_workers))
     threads_per_worker = max(1, effective_threads // n_workers)
-    mem_per_worker_mb = min(total_mem_mb, max(min_mem_mb, total_mem_mb // n_workers))
+    if overhead_mb > 0 and n_workers > 1:
+        mem_per_worker_mb = min(total_mem_mb, max(min_mem_mb, (total_mem_mb // n_workers) - overhead_mb))
+    else:
+        mem_per_worker_mb = min(total_mem_mb, max(min_mem_mb, total_mem_mb // n_workers))
     if mem_per_worker_mb < 512:
         mem_per_worker_mb = 512
 

@@ -302,3 +302,66 @@ def test_pipeline_real_opt_sp_and_frequencies_water():
         assert res.has_frequencies is True
         assert res.conformers[0].is_true_minimum is True
         assert res.conformers[0].gibbs_hartree is not None
+
+
+def test_checkpoint_invalidated_by_strict_method(monkeypatch):
+    calls = [0]
+
+    def fake_batch(tasks, on_complete, **kwargs):
+        calls[0] += 1
+        for task in tasks:
+            tkw = task["kwargs"]
+            on_complete(task["index"], _make_fake_result(tkw["xyz_block"], tkw["conf_id"], -76.5))
+
+    monkeypatch.setattr("energyinator.pipeline.run_psi4_batch", fake_batch)
+    xyz = "3\nwater\nO 0.0 0.0 0.0\nH 0.0 0.75 0.58\nH 0.0 -0.75 0.58\n"
+    with tempfile.TemporaryDirectory() as tmpdir:
+        cfg = CalculationConfig(smiles="O", enable_checkpoint=True, output_dir=tmpdir)
+        kw_fallback = {
+            "xyz_block": xyz, "conf_id": 0, "charge": 0, "multiplicity": 1,
+            "method": "b3lyp", "basis": "6-31G(d)", "allow_method_fallback": True,
+        }
+        _load_or_run_dft_stage("opt", [kw_fallback], tmpdir, cfg, "6-31G(d)")
+        assert calls[0] == 1
+        # Changing allow_method_fallback=False (--strict-method) must invalidate cache
+        kw_strict = dict(kw_fallback, allow_method_fallback=False)
+        _load_or_run_dft_stage("opt", [kw_strict], tmpdir, cfg, "6-31G(d)")
+        assert calls[0] == 2
+
+
+def test_opt_sp_partial_failure_excludes_unrefined_conformer(monkeypatch):
+    from energyinator.conformers import filter_conformers, generate_conformers_rdkit, optimize_force_field, prepare_molecule
+
+    mol, _, _ = prepare_molecule("CCCC")
+    ids = generate_conformers_rdkit(mol, n_conformers=4, rmsd_threshold=0.2, random_seed=42)
+    ff_res, _ = optimize_force_field(mol, ids, force_field="mmff94")
+    sel = filter_conformers(mol, ff_res, rmsd_threshold=0.2, energy_window=10.0)
+    assert len(sel) >= 2
+    cids = [cid for cid, _, _ in sel]
+    fail_cid = cids[0]
+
+    def fake_batch(tasks, on_complete, **kwargs):
+        for task in tasks:
+            tkw = task["kwargs"]
+            cid = int(tkw["conf_id"])
+            if tkw.get("sp_only"):
+                if cid == fail_cid:
+                    on_complete(task["index"], None)
+                else:
+                    on_complete(task["index"], _make_fake_result(tkw["xyz_block"], cid, -100.50, method_used="wb97x-d"))
+            else:
+                # opt energy is far away from SP energy (-158.0 vs -100.5)
+                on_complete(task["index"], _make_fake_result(tkw["xyz_block"], cid, -158.00, method_used="b3lyp"))
+
+    monkeypatch.setattr("energyinator.pipeline.run_psi4_batch", fake_batch)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        res = _run_search_pipeline(CalculationConfig(
+            smiles="CCCC", n_conformers=4, rmsd_threshold=0.2, post_dft_rmsd=0.0,
+            force_field="mmff94", psi4_method="b3lyp", psi4_basis="6-31G(d)",
+            sp_refinement_method="wb97x-d", sp_refinement_basis="def2-SVP",
+            enable_checkpoint=False, random_seed=42, output_dir=tmpdir,
+        ))
+        assert fail_cid not in [c.conf_id for c in res.conformers]
+        assert all(c.dft_energy_hartree == pytest.approx(-100.50) for c in res.conformers)
+        # Scratch directory must be cleaned up on pipeline exit
+        assert not os.path.exists(os.path.join(tmpdir, "scratch"))

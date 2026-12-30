@@ -151,6 +151,7 @@ def run_xtb_calculation(
             f.write(xyz_str.strip() + "\n")
 
         env = os.environ.copy()
+        env.setdefault("OMP_STACKSIZE", "2G")
         env["OMP_NUM_THREADS"] = str(threads)
         env["MKL_NUM_THREADS"] = str(threads)
 
@@ -169,6 +170,9 @@ def run_xtb_calculation(
             raise TimeoutError("Semiempirical GFN-xTB calculation timed out (180 s).")
 
         stdout = res.stdout
+        if res.returncode != 0:
+            err_tail = ((res.stderr or "") + "\n" + (stdout or ""))[-1000:]
+            raise RuntimeError(f"xTB exited with return code {res.returncode}. Log:\n{err_tail}")
 
         # Parse Total Energy (Hartree)
         # Matches: | TOTAL ENERGY               -5.070544328472 Eh   |
@@ -345,6 +349,12 @@ def refine_conformers_with_xtb(
         if res is None:
             continue
         c = conformers[idx]
+        if opt and not res.get("converged"):
+            logger.warning(
+                "Skipping conformer %s from GFN-xTB refinement (optimization did not produce converged geometry).",
+                c.display_name,
+            )
+            continue
         c.xtb_energy_hartree = res["energy_hartree"]
         c.xtb_energy_kcalmol = res["energy_kcalmol"]
         c.xtb_gap_ev = res.get("gap_ev")

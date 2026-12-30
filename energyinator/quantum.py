@@ -227,6 +227,13 @@ def run_psi4_calculation(
 
         mol = psi4.geometry(geom_input)
 
+        # Reset global Psi4 options so previous tasks in the same worker cannot leak
+        # pcm/t/g_convergence/cubeprop_* state into subsequent calculations.
+        try:
+            psi4.core.clean_options()
+        except Exception:
+            pass
+
         # Configure reference wavefunction explicitly (Psi4 maps uhf->UKS, rhf->RKS for DFT)
         grid_key = (dft_grid_preset or "balanced").strip().lower()
         grid_opts = DFT_GRID_PRESETS.get(grid_key, DFT_GRID_PRESETS["balanced"])
