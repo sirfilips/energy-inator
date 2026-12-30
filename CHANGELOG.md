@@ -5,6 +5,26 @@ All notable changes to **Energyinator** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-30
+
+### Added
+- **Docker & GHCR Containerization (`Dockerfile`, `docker-compose.yml`, `.dockerignore`, `.github/workflows/docker.yml`)**: Micromamba-based container image (`mambaorg/micromamba:2.0`) bundling RDKit, GFN-xTB, Psi4, and Streamlit with GUI and CLI Compose profiles, automated build/smoke tests, and GHCR publishing on `main` and `v*` tags.
+- **Three-Way Open-Source Comparison Harness (`benchmarks/compare_tools.py`, `benchmarks/plot_results.py`, `tests/test_compare_tools.py`)**: Controlled adapters comparing Energyinator against `CREST 3.0.2` and `AQME 1.6.0` at a common Psi4 DFT single-point reference level, featuring persistent conformer checkpointing (`--reuse-ok-checkpoints`), RSS memory monitoring, timeout/OOM classification, Markdown/LaTeX exports, and `fig5_tool_comparison`.
+- **Beyond-Benchmark Chemical Case Studies (`benchmarks/run_case_studies.py`, `benchmarks/plot_results.py`)**: Automated runner and `fig6_case_studies` covering polar IEFPCM solvation shifts (1,2-dichloroethane in gas/water/DMSO), protonated cations (`[NH3+]CCO`), open-shell UKS radicals (`OC[CH2]`), and flexible neurotransmitters (dopamine).
+- **Overhead- and Basis-Aware Scheduling (`energyinator/resources.py`)**: Added `worker_overhead_mb` memory budgeting and `recommend_psi4_worker_profile()` to optimize thread-per-worker and RAM allocations for heavier `Opt // SP`, frequency, `MP2`, and `def2-SVP`/`TZ`/diffuse stages.
+- **Multi-Platform CI & Test Hardening (`.github/workflows/ci.yml`, `tests/test_cli_batch.py`, `tests/test_pipeline.py`, `AGENTS.md`)**: Added `pytest-cov` XML coverage reporting on Linux Conda CI, a `windows-unit` offline test job, CLI batch regression tests, expanded `Opt // SP`/checkpoint/real-Psi4 pipeline tests, and repository engineering invariants in `AGENTS.md`.
+
+### Changed
+- **Optional Runtime Imports (`energyinator/quantum.py`, `energyinator/export_chem.py`, `gui/components/viewer3d.py`)**: Made `psi4`, `py3Dmol`, and `streamlit` optional at import time (with actionable `ImportError` guards on execution/rendering functions and lazy `psi4_version` detection) so offline/lightweight environments and Windows unit tests run without Psi4 or GUI dependencies.
+- **Multithreaded RDKit Embedding (`energyinator/conformers.py`, `energyinator/pipeline.py`)**: Forwarded `num_threads` to RDKit `ETKDGv3` conformer generation.
+
+### Fixed
+- **`PCMSolver` Parallel Isolation & Error Classification (`energyinator/worker.py`, `energyinator/quantum.py`)**: Isolated each Psi4 worker's `cwd` inside its per-PID `PSI_SCRATCH` directory (resetting `cwd` to `tempfile.gettempdir()` before cleanup to avoid `timer.dat` `atexit` errors), and narrowed dispersion fallback matching via `_is_missing_dftd3_error()` so unrelated `ResourceError`s are not misclassified as missing `dftd3`.
+- **`Opt // SP` Partial-Failure Filtering & Checkpoint Hygiene (`energyinator/pipeline.py`)**: Excluded conformers whose SP refinement fails from sorting and Boltzmann ensembles (both search and direct modes) to prevent mixing raw Hartree energies from different levels of theory; added `allow_method_fallback` to checkpoint keys and cleaned temporary `scratch/` directories in `finally:`.
+- **Global Psi4 Option Isolation (`energyinator/quantum.py`)**: Called `psi4.core.clean_options()` before `run_psi4_calculation()` and `generate_orbital_cube()` to prevent state leakage across tasks in reused workers.
+- **`GFN-xTB` Execution Robustness (`energyinator/xtb.py`)**: Set `OMP_STACKSIZE=2G`, verified `returncode != 0`, and skipped unconverged `opt=True` conformers missing `xtbopt.xyz`.
+- **Thermodynamics Label Consistency (`gui/tabs/tab_thermo.py`)**: Aligned the `"Energy Cluster Size"` label with `gui/tabs/tab_export.py`.
+
 ## [1.2.1] - 2026-12-28
 
 ### Added
