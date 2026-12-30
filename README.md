@@ -260,7 +260,7 @@ python -m pytest -v
 
 ## How to Cite
 
-If you use **Energyinator** in research, education, or publications, please cite the **ChemRxiv preprint (v1)** ([10.26434/chemrxiv.15015206/v1](https://doi.org/10.26434/chemrxiv.15015206/v1)) and/or the software archive using [CITATION.cff](CITATION.cff). The BibTeX entry below cites the **Concept DOI** ([10.5281/zenodo.25699450](https://doi.org/10.5281/zenodo.25699450)), which always resolves to the latest Zenodo release (for reproducibility against the earlier **v1.2.1** snapshot, use [10.5281/zenodo.25700752](https://doi.org/10.5281/zenodo.25700752)).
+If you use **Energyinator** in research, education, or publications, please cite the **ChemRxiv preprint (v1)** ([10.26434/chemrxiv.15015206/v1](https://doi.org/10.26434/chemrxiv.15015206/v1)) and/or the software archive using [CITATION.cff](CITATION.cff). For software reproducibility, the BibTeX entry below cites the specific **v1.3.0** version DOI ([10.5281/zenodo.25809026](https://doi.org/10.5281/zenodo.25809026)); to refer to the latest release across all versions, use the **Concept DOI** ([10.5281/zenodo.25699450](https://doi.org/10.5281/zenodo.25699450)).
 
 ```bibtex
 @article{zanardi2026energyinator_preprint,
@@ -279,7 +279,7 @@ If you use **Energyinator** in research, education, or publications, please cite
   version      = {1.3.0},
   year         = {2026},
   publisher    = {Zenodo},
-  doi          = {10.5281/zenodo.25699450},
+  doi          = {10.5281/zenodo.25809026},
   license      = {MIT},
   url          = {https://github.com/sirfilips/energy-inator}
 }
