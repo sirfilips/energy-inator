@@ -483,6 +483,10 @@ def generate_orbital_cube(
         geom_input = f"{charge} {multiplicity}\n{coords_str}\nsymmetry c1\nunits angstrom"
 
         mol = psi4.geometry(geom_input)
+        try:
+            psi4.core.clean_options()
+        except Exception:
+            pass
         psi4.set_options({
             "basis": basis,
             "reference": "uhf" if multiplicity > 1 else "rhf",
@@ -494,7 +498,7 @@ def generate_orbital_cube(
         try:
             _, wfn = psi4.energy(effective_method, molecule=mol, return_wfn=True)
         except Exception as err:
-            if "dftd3" in str(err).lower() or "resourceerror" in str(err).lower():
+            if _is_missing_dftd3_error(err):
                 if not allow_method_fallback:
                     raise RuntimeError(
                         f"Method '{requested_method}' requires external 'dftd3' program which is unavailable, "

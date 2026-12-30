@@ -33,7 +33,7 @@ def render_tab_thermo(res: CalculationResult):
             "Delta_E_kcalmol": c.delta_dft_kcalmol if c.delta_dft_kcalmol is not None else 0.0,
             "Delta_G_kcalmol": c.delta_gibbs_kcalmol if c.delta_gibbs_kcalmol is not None else (c.delta_dft_kcalmol or 0.0),
             "Boltzmann_Pop": c.boltzmann_pop if c.boltzmann_pop is not None else 100.0,
-            "Degeneracy": c.degeneracy
+            "Energy Cluster Size": c.degeneracy
         } for c in res.conformers])
 
         with col_g1:

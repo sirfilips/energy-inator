@@ -11,6 +11,7 @@ import logging
 import multiprocessing as mp
 import os
 import shutil
+import tempfile
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 logger = logging.getLogger("energyinator")
@@ -25,6 +26,10 @@ def _cleanup_worker_scratch() -> None:
         from energyinator.quantum import close_psi4
 
         close_psi4()
+    except Exception:
+        pass
+    try:
+        os.chdir(tempfile.gettempdir())
     except Exception:
         pass
     if scratch_dir and os.path.isdir(scratch_dir):
