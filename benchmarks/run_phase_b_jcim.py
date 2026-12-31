@@ -488,7 +488,7 @@ def main() -> int:
     parser.add_argument("--crest-bin", type=str, default="crest")
     args = parser.parse_args()
 
-    out_dir = Path(args.output_dir)
+    out_dir = Path(args.output_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     steps = [s.strip() for s in args.steps.split(",") if s.strip()]
     print(f"=== Phase B JCIM | Steps: {steps} | threads={args.threads} workers={args.workers} mem={args.memory} ===")

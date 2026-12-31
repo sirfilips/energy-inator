@@ -46,7 +46,9 @@ def _init_psi4_worker(
 ) -> None:
     """Initializes an isolated Psi4 runtime inside a spawned worker process."""
     pid = os.getpid()
-    worker_scratch = os.path.join(base_scratch_dir, f"worker_{pid}")
+    base_scratch_abs = os.path.abspath(base_scratch_dir)
+    log_dir_abs = os.path.abspath(log_dir) if log_dir else None
+    worker_scratch = os.path.join(base_scratch_abs, f"worker_{pid}")
     os.makedirs(worker_scratch, exist_ok=True)
 
     # Set scratch and BLAS/OpenMP thread limits BEFORE importing Psi4
@@ -58,9 +60,9 @@ def _init_psi4_worker(
     os.environ["NUMEXPR_NUM_THREADS"] = thread_str
 
     worker_log: Optional[str] = None
-    if log_dir:
-        os.makedirs(log_dir, exist_ok=True)
-        worker_log = os.path.join(log_dir, f"psi4_worker_{pid}.dat")
+    if log_dir_abs:
+        os.makedirs(log_dir_abs, exist_ok=True)
+        worker_log = os.path.join(log_dir_abs, f"psi4_worker_{pid}.dat")
 
     from energyinator.quantum import setup_psi4
 
@@ -120,6 +122,9 @@ def run_psi4_batch(
     """
     if not tasks:
         return []
+
+    base_scratch_dir = os.path.abspath(base_scratch_dir)
+    log_dir = os.path.abspath(log_dir) if log_dir else None
 
     sorted_tasks = sorted(tasks, key=lambda t: int(t["index"]))
     pos_by_index = {int(t["index"]): pos for pos, t in enumerate(sorted_tasks)}
