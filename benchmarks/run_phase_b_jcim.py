@@ -503,7 +503,7 @@ def main() -> int:
         elif step == "case_studies":
             run_case_studies(
                 output_dir=str(out_dir / "case_studies"),
-                cases=["dce", "ionic_radical", "dopamine", "melatonin"],
+                cases=["dce", "ionic_radical", "dopamine"],
                 threads=args.threads,
                 workers=args.workers,
                 memory=args.memory,
