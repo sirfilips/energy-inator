@@ -223,7 +223,7 @@ def _compute_uhf_spin_s2(wfn, spin_s2_ideal: float) -> Optional[float]:
         try:
             if hasattr(wfn, "has_scalar_variable") and wfn.has_scalar_variable(var_name):
                 return round(float(wfn.scalar_variable(var_name)), 6)
-            if psi4.core.has_variable(var_name):
+            if psi4 is not None and psi4.core.has_variable(var_name):
                 return round(float(psi4.core.variable(var_name)), 6)
         except Exception:
             continue
@@ -237,6 +237,10 @@ def _compute_uhf_spin_s2(wfn, spin_s2_ideal: float) -> Optional[float]:
         s_mat = np.asarray(wfn.S())
         ca_occ = np.asarray(wfn.Ca_subset("AO", "OCC"))
         cb_occ = np.asarray(wfn.Cb_subset("AO", "OCC"))
+        if ca_occ.size == 0 or cb_occ.size == 0:
+            return None
+        if float(np.linalg.norm(ca_occ)) < 1e-8 or float(np.linalg.norm(cb_occ)) < 1e-8:
+            return None
         ov = ca_occ.T @ s_mat @ cb_occ
         sz = (nalpha - nbeta) / 2.0
         s2_val = sz * (sz + 1.0) + nbeta - float(np.sum(ov * ov))
@@ -291,10 +295,14 @@ def run_psi4_calculation(
 
         mol = psi4.geometry(geom_input)
 
-        # Reset global Psi4 options so previous tasks in the same worker cannot leak
-        # pcm/t/g_convergence/cubeprop_* state into subsequent calculations.
+        # Reset global Psi4 options and QCVariables so previous tasks in the same worker
+        # cannot leak pcm/t/g_convergence/cubeprop_* or stale energies/dipoles/S^2.
         try:
             psi4.core.clean_options()
+        except Exception:
+            pass
+        try:
+            psi4.core.clean_variables()
         except Exception:
             pass
 
@@ -313,7 +321,7 @@ def run_psi4_calculation(
             "dft_pruning_scheme": grid_opts["dft_pruning_scheme"],
         }
         requested_method = method.lower().strip()
-        if "mp2" in requested_method:
+        if any(k in requested_method for k in ("mp2", "ccsd", "b2plyp", "dsd-")):
             psi4_opts["freeze_core"] = True
         if not sp_only:
             psi4_opts["g_convergence"] = grid_opts["g_convergence"]
@@ -568,6 +576,10 @@ def generate_orbital_cube(
             psi4.core.clean_options()
         except Exception:
             pass
+        try:
+            psi4.core.clean_variables()
+        except Exception:
+            pass
         bal_grid = DFT_GRID_PRESETS["balanced"]
         cube_opts: Dict[str, Any] = {
             "basis": basis,
@@ -579,7 +591,7 @@ def generate_orbital_cube(
             "dft_spherical_points": bal_grid["dft_spherical_points"],
             "dft_pruning_scheme": bal_grid["dft_pruning_scheme"],
         }
-        if "mp2" in method.lower().strip():
+        if any(k in method.lower().strip() for k in ("mp2", "ccsd", "b2plyp", "dsd-")):
             cube_opts["freeze_core"] = True
         psi4.set_options(cube_opts)
         configure_solvent_pcm(solvent)
@@ -666,6 +678,11 @@ def generate_orbital_cube(
 
     except Exception as e:
         logger.warning(f"Error during 3D orbital cube generation: {repr(e)}")
-        if psi4 is not None:
-            psi4.core.clean()
         return None
+    finally:
+        if psi4 is not None:
+            try:
+                psi4.core.clean()
+            except Exception:
+                pass
+        cleanup_psi4_residual_files(os.getcwd())

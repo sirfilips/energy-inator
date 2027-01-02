@@ -410,7 +410,7 @@ def generate_benchmark_markdown(bench_dict: Dict[str, Any]) -> str:
     md.append("| :--- | :--- | :---: | :---: | :--- | :---: | :---: |")
 
     for _, r in df.iterrows():
-        err_str = f"{r['Absolute_Error_kcal_mol']:.2f}" if r['Absolute_Error_kcal_mol'] is not None else "-"
+        err_str = f"{r['Absolute_Error_kcal_mol']:.2f}" if pd.notna(r['Absolute_Error_kcal_mol']) else "-"
         md.append(
             f"| **{r['System']}** | {r['Conformational_Process'].split(':')[0]} | "
             f"{r['Delta_E_Calc_kcal_mol']:.2f} | {r['Delta_E_Ref_kcal_mol']:.2f} | "
@@ -429,7 +429,7 @@ def generate_benchmark_markdown(bench_dict: Dict[str, Any]) -> str:
         md.append(f"- **Measured Geometric Data:** {r['Geometric_Notes']}")
         md.append(f"- **Chemical Significance:** {r['Scientific_Significance']}")
         md.append(f"- **Literature Citation:** *{r['Literature_Citation']}*")
-        err_str = f"{r['Absolute_Error_kcal_mol']:.2f}" if r['Absolute_Error_kcal_mol'] is not None else "N/A"
+        err_str = f"{r['Absolute_Error_kcal_mol']:.2f}" if pd.notna(r['Absolute_Error_kcal_mol']) else "N/A"
         md.append(f"- **Method Accuracy:** Error = `{err_str} kcal/mol` (Tolerance: `±{r['Tolerance_kcal_mol']:.2f} kcal/mol`)")
         md.append("")
 

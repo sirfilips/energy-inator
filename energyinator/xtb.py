@@ -25,6 +25,7 @@ logger = logging.getLogger("energyinator")
 # Mapping of solvent names to xTB ALPB solvent names
 XTB_SOLVENT_MAP = {
     "water": "water",
+    "h2o": "water",
     "chloroform": "chloroform",
     "dmso": "dmso",
     "methanol": "methanol",

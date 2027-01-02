@@ -645,11 +645,15 @@ def render_sidebar():
                 key=f"sp_s_{profile_choice}",
                 help="Select a solvent here while keeping Opt in Gas Phase for fast analytic Opt(gas) // SP(IEFPCM).",
             )
-            sp_solvent_val = None if sp_solv_choice == "Same as Opt" else SOLVENT_MAP[sp_solv_choice]
+            sp_solvent_val = (
+                None
+                if sp_solv_choice == "Same as Opt"
+                else ("gas" if SOLVENT_MAP[sp_solv_choice] is None else SOLVENT_MAP[sp_solv_choice])
+            )
 
     # Electronic and Thermodynamics
     with st.sidebar.expander("Electronic & Thermodynamic Parameters", expanded=False):
-        temp_k = st.number_input("Boltzmann Temperature (K):", value=298.15, step=5.0)
+        temp_k = st.number_input("Boltzmann Temperature (K):", min_value=1.0, value=298.15, step=5.0)
         calc_freq = st.checkbox("Compute Thermochemistry (Gibbs Delta G, ZPVE)", value=pref.get("calc_freq", False), help="Runs vibrational frequency calculations on the lowest-energy conformer(s).")
         freq_top_n = 1
         if calc_freq:

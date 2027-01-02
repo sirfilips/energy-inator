@@ -170,6 +170,26 @@ def run_calculation_job(cfg: Dict[str, Any]):
                 curr_text = "Filtering by symmetry-aware RMSD and energy window..."
                 prog_bar.progress(curr_pct, text=curr_text)
 
+            elif "sp refinement progress:" in lower_line or "psi4 sp refine" in lower_line:
+                match = re.search(r'\[(\d+)/(\d+)\]', line)
+                if match:
+                    step = int(match.group(1))
+                    total = int(match.group(2))
+                    pct = 75 + int((step / total) * 12)
+                    curr_pct = min(87, max(curr_pct, pct))
+                    curr_text = f"SP refinement ({str(cfg.get('sp_method', '')).upper()}/{cfg.get('sp_basis', '')}): conformer {step} of {total}..."
+                    prog_bar.progress(curr_pct, text=curr_text)
+
+            elif "frequencies progress:" in lower_line or "psi4 freq" in lower_line:
+                match = re.search(r'\[(\d+)/(\d+)\]', line)
+                if match:
+                    step = int(match.group(1))
+                    total = int(match.group(2))
+                    pct = 89 + int((step / total) * 6)
+                    curr_pct = min(95, max(curr_pct, pct))
+                    curr_text = f"Harmonic frequencies: conformer {step} of {total}..."
+                    prog_bar.progress(curr_pct, text=curr_text)
+
             elif "dft progress:" in lower_line or "psi4 quantum" in lower_line or "psi4 direct" in lower_line:
                 match = re.search(r'\[(\d+)/(\d+)\]', line)
                 if match:
@@ -220,12 +240,29 @@ def run_calculation_job(cfg: Dict[str, Any]):
 
 
 def stop_active_calculation():
-    """Terminates any active calculation process."""
+    """Terminates any active calculation process and its spawned worker tree."""
     proc = st.session_state.get("active_proc")
     if proc is not None:
         try:
-            proc.terminate()
-            proc.kill()
+            try:
+                import psutil
+                parent = psutil.Process(proc.pid)
+                children = parent.children(recursive=True)
+                for child in children:
+                    try:
+                        child.terminate()
+                    except Exception:
+                        pass
+                parent.terminate()
+                _, alive = psutil.wait_procs(children + [parent], timeout=2.0)
+                for p in alive:
+                    try:
+                        p.kill()
+                    except Exception:
+                        pass
+            except Exception:
+                proc.terminate()
+                proc.kill()
             st.warning("Calculation stopped by user.")
         except Exception as e:
             st.error(f"Error while stopping calculation: {e}")

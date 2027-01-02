@@ -61,14 +61,15 @@ All validation benchmarks are reproducible and resumable via [benchmarks/](bench
 
 Evaluated on a 12-vCPU Linux server (`ProLiant`, `balanced` grid) across 5 physical interaction classes: alkane sterics, stereoelectronic gauche effect, $\pi$-conjugation, intramolecular H-bonding, and ring strain (with post-optimization dihedral and Cremer-Pople geometric verification). Reference energies combine W1h-val/CCSD(T)/CBS, QCISD(T)/MP2, MP2/TZP, and experimental A-value literature values.
 
-| Method | Valid / Total | MAE (kcal/mol) | RMSE (kcal/mol) | Max Error | MSE (Signed) | $R^2$ | Spearman $\rho$ | Time (s) |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **MMFF94** | 11 / 11 | 0.364 | 0.438 | 0.887 | +0.083 | 0.923 | 0.918 | 0.0 |
-| **GFN2-xTB** | 11 / 11 | 0.531 | 0.738 | 1.744 | -0.449 | 0.858 | 0.927 | 7.6 |
-| **B3LYP/6-31G(d)** | 11 / 11 | 0.475 | 0.528 | 0.933 | +0.389 | 0.954 | 0.946 | 1283.7 |
-| **ωB97X-D/def2-SVP//B3LYP** | **11 / 11** | **0.276** | **0.294** | **0.387** | **-0.119** | **0.976** | **0.964** | **376.2** |
+| Method | Valid / Total | MAE (kcal/mol) | RMSE (kcal/mol) | Max Error | MSE (Signed) | CC-6 MAE | Time (s) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **MMFF94** | 11 / 11 | 0.364 | 0.438 | 0.887 | +0.083 | 0.451 | 0.0 |
+| **GFN2-xTB** | 11 / 11 | 0.531 | 0.738 | 1.745 | -0.449 | 0.452 | 7.6 |
+| **B3LYP/6-31G(d)** | 11 / 11 | 0.475 | 0.528 | 0.933 | +0.389 | 0.394 | 1283.7 |
+| **ωB97X-D/def2-SVP//B3LYP** | 11 / 11 | 0.276 | 0.294 | 0.387 | -0.119 | 0.246 | 376.2* |
+| **ωB97X-D/def2-TZVP//B3LYP** | **11 / 11** | **0.210** | **0.260** | 0.637 | **-0.059** | **0.207** | 1010.9* |
 
-> With dispersion-corrected single-point refinement (`ωB97X-D/def2-SVP//B3LYP/6-31G(d)`), **all 11 systems fall within ±0.5 kcal/mol** of the curated high-level literature references (`CC-6 MAE = 0.246 kcal/mol` on the 6 strictly coupled-cluster-referenced equilibria) while eliminating the dispersion bias of bare B3LYP.
+> *Incremental single-point refinement time only (22 SPs on identical `B3LYP/6-31G(d)` geometries). Upgrading to `ωB97X-D/def2-TZVP//B3LYP/6-31G(d)` cuts overall MAE by **23.8%** (`0.276 → 0.210 kcal/mol`, `CC-6 MAE = 0.207 kcal/mol`, `MSE = -0.059 kcal/mol`), while `ωB97X-D/def2-SVP//B3LYP/6-31G(d)` places all 11 systems within **±0.5 kcal/mol** (`MAE = 0.276 kcal/mol`, `CC-6 MAE = 0.246 kcal/mol`).
 
 ### 2. 3-Tier Speedup Ablation & Parallel Scaling (`ProLiant`, 12 vCPU, `--preset standard`)
 
@@ -77,10 +78,10 @@ Evaluated on a 12-vCPU Linux server (`ProLiant`, `balanced` grid) across 5 physi
   * ***n*-Hexane:** `3022.1 s` (`Seq 1w×12t tight`) → **`622.9 s`** (`Par 3-Tier + Opt//SP`, 5 workers) — **4.85× speedup**.
   * **Ibuprofen:** `49318.4 s` (`13.7 h`, `Seq 1w×12t tight`) → **`5870.0 s`** (`1.6 h`, `Par 3-Tier + Opt//SP`, 4 workers) — **8.40× speedup** while simultaneously upgrading the final electronic energy level to `ωB97X-D/def2-SVP//B3LYP`.
 
-### 3. Three-Way Open-Source Comparison & Chemical Case Studies (`v1.3.0`)
+### 3. Three-Way Open-Source Comparison & Chemical Case Studies (`v1.4.0`)
 
-* **Controlled Three-Way Comparison (`Energyinator 3-Tier Opt//SP` vs `CREST 3.0.2` vs `AQME 1.6.0`, 6 threads, `ωB97X-D/def2-SVP` SP reference):** Evaluated at a common DFT single-point level across *n*-pentane, *n*-hexane, aspirin, and ibuprofen, Energyinator delivers the lowest-energy conformer on all 4 systems. On **ibuprofen**, Energyinator completes the full 5-conformer DFT `Opt // SP` pipeline in **6632.1 s** vs **6461.2 s** for semiempirical CREST alone and **7734.4 s** for CREST + 1 DFT Opt/SP (**14.3% faster**), resolving the `+1.740 kcal/mol` gap into `+1.526 kcal/mol` geometry relaxation and `+0.213 kcal/mol` true conformer re-ranking (`RMSD = 1.806 Å`).
-* **Beyond-Benchmark Chemical Case Studies:** Polar IEFPCM solvation shifts **1,2-dichloroethane** from *anti* (18.9% *gauche* in gas) to *gauche* (**71.9%** in water, **71.0%** in DMSO). Harmonic frequency checks confirm true minima for protonated ethanolamine (`[NH3+]CCO`, `+1`, `ν₁ = 206.3 cm⁻¹`, `NH···O = 1.989 Å`) and the open-shell 2-hydroxyethyl radical (`OC[CH2]`, UKS doublet, `ν₁ = 153.9 cm⁻¹`), and the 3-tier `Opt // SP` pipeline characterizes **dopamine** (5 unique DFT conformers).
+* **Controlled Three-Way Comparison (`Energyinator 3-Tier Opt//SP` vs `CREST 3.0.2` vs `AQME 1.6.0`, 6 threads, `ωB97X-D/def2-SVP` SP reference):** Evaluated at a common DFT single-point level across *n*-pentane, *n*-hexane, aspirin, and ibuprofen. On **ibuprofen**, the clean `CREST 3.0.2` run takes **5766.2 s** (`ΔE_SP = +1.739 kcal/mol`, mirror all-atom RMSD `1.589 Å` / heavy-atom `1.099 Å`). Symmetric Top-5 DFT refinement (`CREST 3.0.2 + Top-5 DFT Opt//SP`) totals **~11,688 s** cumulative vs **6632.1 s** for Energyinator's complete 3-tier `Opt // SP` pipeline (**1.74–1.76× faster end-to-end**), with CREST Rank #3 relaxing to **`-0.0008 kcal/mol`** (mirror all-atom RMSD **`0.0024 Å`** / heavy-atom **`0.0016 Å`**, resolving `(R)/(S)` enantiomer parity).
+* **Beyond-Benchmark Chemical Case Studies (5 classes, 8 runs):** Native `Opt(gas)//SP(IEFPCM)` shifts **1,2-dichloroethane** from *anti* (18.85% *gauche* in gas) to *gauche* (**71.93%** in water, **70.97%** in DMSO). Full harmonic frequency checks (`--freq-top-n 0`) confirm true minima for protonated ethanolamine (`+1`, `ν₁ = 206.3 cm⁻¹`, `NH···O = 1.989 Å`) and L-lactate anion (`-1`, gas & water, `ν₁ = 88.3 cm⁻¹`, `OH···O⁻ = 1.760 Å`), characterize the 5-conformer open-shell 2-hydroxyethyl radical (`OC[CH2]`, UKS doublet, `<S²> = 0.7544`, 4 true minima + 1 flagged 0.49% saddle point), and recover folded *gauche* **dopamine** (`-62.4°`, 5 unique DFT conformers).
 
 ```bash
 # Fast smoke test (accuracy + speedup + scaling + 4 figures)
@@ -216,6 +217,7 @@ python -m energyinator.cli --direct --direct-list-file isomers.smi -m wb97x-d -b
 | `--basis` | `-b` | `6-31G(d)` | Psi4 basis set (`6-31G(d)`, `def2-SVP`, `def2-TZVP`, etc.) |
 | `--sp-method` | | `None` | Optional high-level method for `Opt // SP` refinement |
 | `--sp-basis` | | `None` | Basis set for optional `Opt // SP` refinement |
+| `--sp-solvent` | | `None` | Optional IEFPCM solvent for `Opt(gas) // SP(IEFPCM)` refinement (use `gas` for gas-phase SP) |
 | `--grid-preset` | | `balanced` | DFT grid & convergence preset (`fast`, `balanced`, `tight`) |
 | `--geom-maxiter` | | `50` | Max geometry optimization iterations per conformer |
 | `--threads` | `-t` | Physical cores | Total CPU thread budget (auto-detected via `psutil`) |
@@ -260,7 +262,7 @@ python -m pytest -v
 
 ## How to Cite
 
-If you use **Energyinator** in research, education, or publications, please cite the **ChemRxiv preprint (v1)** ([10.26434/chemrxiv.15015206/v1](https://doi.org/10.26434/chemrxiv.15015206/v1)) and/or the software archive using [CITATION.cff](CITATION.cff). For software reproducibility, the BibTeX entry below cites the specific **v1.3.0** version DOI ([10.5281/zenodo.25809026](https://doi.org/10.5281/zenodo.25809026)); to refer to the latest release across all versions, use the **Concept DOI** ([10.5281/zenodo.25699450](https://doi.org/10.5281/zenodo.25699450)).
+If you use **Energyinator** in research, education, or publications, please cite the **ChemRxiv preprint (v1)** ([10.26434/chemrxiv.15015206/v1](https://doi.org/10.26434/chemrxiv.15015206/v1)) and/or the software archive using [CITATION.cff](CITATION.cff). For **v1.4.0**, the BibTeX entry below uses the Zenodo **Concept DOI** ([10.5281/zenodo.25699450](https://doi.org/10.5281/zenodo.25699450)), which always resolves to the latest release including `v1.4.0` (previous pinned snapshot: v1.3.0 at [10.5281/zenodo.25809026](https://doi.org/10.5281/zenodo.25809026)).
 
 ```bibtex
 @article{zanardi2026energyinator_preprint,
@@ -276,10 +278,10 @@ If you use **Energyinator** in research, education, or publications, please cite
 @software{zanardi2026energyinator,
   author       = {Zanardi, Filippo},
   title        = {Energyinator: Hybrid 3-Tier Framework for Conformational Sampling, Semiempirical Screening (GFN-xTB), and Quantum Chemistry (Psi4)},
-  version      = {1.3.0},
-  year         = {2026},
+  version      = {1.4.0},
+  year         = {2027},
   publisher    = {Zenodo},
-  doi          = {10.5281/zenodo.25809026},
+  doi          = {10.5281/zenodo.25699450},
   license      = {MIT},
   url          = {https://github.com/sirfilips/energy-inator}
 }

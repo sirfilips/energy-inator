@@ -208,8 +208,8 @@ ACCURACY_SYSTEMS: List[Dict[str, Any]] = [
         "state_a_label": "Gg'",
         "state_b_label": "Tt",
         "reference_delta_e_kcalmol": 1.80,
-        "reference_level": "MP2/TZP literature",
-        "citation": "Dixon & Smart, J. Phys. Chem. 1991, 95, 1609",
+        "reference_level": "MP2/TZP literature consensus (~1.8-2.0 kcal/mol)",
+        "citation": "Dixon & Smart, J. Phys. Chem. 1991, 95, 1609 (DOI: 10.1021/j100157a020)",
         "presets": ["standard", "full"],
         "geometry_spec": {
             "type": "dihedrals",
@@ -230,8 +230,8 @@ ACCURACY_SYSTEMS: List[Dict[str, Any]] = [
         "state_a_label": "Chair",
         "state_b_label": "Twist-Boat",
         "reference_delta_e_kcalmol": 5.97,
-        "reference_level": "High-level CCSD(T)/CBS electronic gap; cf. Squillacote et al., J. Am. Chem. Soc. 1975, 97, 3244 (exp. IR)",
-        "citation": "Squillacote et al., J. Am. Chem. Soc. 1975, 97, 3244; DLPNO-CCSD(T)/CBS electronic gap",
+        "reference_level": "DLPNO-CCSD(T)/CBS electronic gap",
+        "citation": "Stylianakis et al., J. Comput.-Aided Mol. Des. 2023, 37, 607-656 (DOI: 10.1007/s10822-023-00513-5); cf. Squillacote et al., J. Am. Chem. Soc. 1975, 97, 3244 (exp. IR)",
         "presets": ["quick", "standard", "full"],
         "geometry_spec": {
             "type": "ring6_chair_twist",

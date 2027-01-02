@@ -1,5 +1,12 @@
 from unittest.mock import patch
-from energyinator.quantum import generate_orbital_cube, run_psi4_calculation, setup_psi4, close_psi4
+import numpy as np
+from energyinator.quantum import (
+    _compute_uhf_spin_s2,
+    generate_orbital_cube,
+    run_psi4_calculation,
+    setup_psi4,
+    close_psi4,
+)
 
 H2O_XYZ = """3
 Water molecule
@@ -170,3 +177,45 @@ def test_run_psi4_skip_opt_frequencies():
         assert freq_res["dipole_debye"] is not None
     finally:
         close_psi4()
+
+
+class _MockWfn:
+    def __init__(self, nalpha: int, nbeta: int, s_mat, ca_occ, cb_occ):
+        self._nalpha = nalpha
+        self._nbeta = nbeta
+        self._s = s_mat
+        self._ca = ca_occ
+        self._cb = cb_occ
+
+    def has_scalar_variable(self, _name: str) -> bool:
+        return False
+
+    def nalpha(self) -> int:
+        return self._nalpha
+
+    def nbeta(self) -> int:
+        return self._nbeta
+
+    def S(self):
+        return self._s
+
+    def Ca_subset(self, _basis: str, _subset: str):
+        return self._ca
+
+    def Cb_subset(self, _basis: str, _subset: str):
+        return self._cb
+
+
+def test_compute_uhf_spin_s2_zeroed_mo_returns_none():
+    zero_ca = np.zeros((4, 3))
+    zero_cb = np.zeros((4, 2))
+    wfn = _MockWfn(nalpha=3, nbeta=2, s_mat=np.eye(4), ca_occ=zero_ca, cb_occ=zero_cb)
+    assert _compute_uhf_spin_s2(wfn, spin_s2_ideal=0.75) is None
+
+
+def test_compute_uhf_spin_s2_orthonormal_doublet():
+    eye = np.eye(4)
+    ca_occ = eye[:, :3]
+    cb_occ = eye[:, :2]
+    wfn = _MockWfn(nalpha=3, nbeta=2, s_mat=eye, ca_occ=ca_occ, cb_occ=cb_occ)
+    assert _compute_uhf_spin_s2(wfn, spin_s2_ideal=0.75) == 0.75

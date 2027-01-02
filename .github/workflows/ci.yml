@@ -101,3 +101,5 @@ jobs:
             tests/test_extended_benchmark.py `
             tests/test_geometry.py `
             tests/test_scan.py
+          pytest -v tests/test_quantum.py -k "not psi4 and not cube"
+          pytest -v tests/test_parallel_optimization.py -k "not psi4 and not xtb and not pipeline"

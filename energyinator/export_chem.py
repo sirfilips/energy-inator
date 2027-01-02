@@ -7,6 +7,7 @@ Generates standard input files for external HPC quantum chemistry packages:
   - Reproducible FAIR Run Recipe metadata (.json)
 """
 
+import re
 import sys
 import platform
 from datetime import datetime
@@ -96,7 +97,12 @@ def generate_orca_input(
     if solv_clean and solv_clean in ORCA_SOLVENT_MAP:
         cpc_str = f"CPCM({ORCA_SOLVENT_MAP[solv_clean]})"
 
-    aux_str = "AutoAux" if m == "mp2" else ""
+    if m == "mp2":
+        aux_str = "AutoAux"
+    elif m in ("b3lyp", "wb97x-d", "pbe", "pbe0"):
+        aux_str = "def2/J" if (basis or "").strip().lower().startswith("def2-") else "AutoAux"
+    else:
+        aux_str = ""
     route_parts = [route_method, basis, aux_str, calc_type, cpc_str]
     route_line = "! " + " ".join(p for p in route_parts if p).strip()
 
@@ -159,11 +165,12 @@ def generate_gaussian_input(
     gau_basis = _normalize_gaussian_basis(basis)
     route = f"#p {gau_method}/{gau_basis} {calc_type} {scrf_str}".strip()
 
+    gau_mem = re.sub(r"\s+", "", str(memory or "8GB"))
     delta_e = conf.delta_dft_kcalmol if conf.delta_dft_kcalmol is not None else 0.0
     lines = [
         f"%chk={chk_filename}",
         f"%nprocshared={nprocs}",
-        f"%mem={memory}",
+        f"%mem={gau_mem}",
         route,
         "",
         f"Energyinator Conformer {conf.conf_id} Optimization (Delta E = {delta_e:.2f} kcal/mol)",

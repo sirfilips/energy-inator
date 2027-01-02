@@ -41,6 +41,8 @@ def render_tab_3d(res: CalculationResult):
             e2.metric("HOMO-LUMO Gap", f"{active_conf.gap_ev:.2f} eV")
         if active_conf.homo_ev is not None and active_conf.lumo_ev is not None:
             st.caption(f"**HOMO:** {active_conf.homo_ev:.2f} eV  |  **LUMO:** {active_conf.lumo_ev:.2f} eV")
+        if getattr(active_conf, "spin_s2", None) is not None:
+            st.caption(f"**Spin contamination ⟨S²⟩:** `{active_conf.spin_s2:.6f}`")
 
         if active_conf.gibbs_hartree is not None:
             st.markdown("---")
@@ -100,7 +102,10 @@ def render_tab_3d(res: CalculationResult):
 
         if mo_choice != "None":
             conf_smiles = active_conf.smiles or res.smiles
-            cube_cache_key = f"cube_{conf_smiles}_{active_conf.conf_id}_{mo_choice}_{res.method}_{res.basis}"
+            cube_q = active_conf.formal_charge if active_conf.formal_charge is not None else getattr(res, "formal_charge", 0)
+            cube_m = active_conf.spin_multiplicity if active_conf.spin_multiplicity is not None else getattr(res, "spin_multiplicity", 1)
+            cube_s = getattr(res, "solvent", None) or "gas"
+            cube_cache_key = f"cube_{conf_smiles}_{active_conf.conf_id}_{mo_choice}_{res.method}_{res.basis}_{cube_q}_{cube_m}_{cube_s}"
 
             col_btn_calc, _ = st.columns([1.5, 1])
             calc_mo_btn = col_btn_calc.button(
@@ -131,6 +136,11 @@ def render_tab_3d(res: CalculationResult):
                 cached_cube = st.session_state[cube_cache_key]
                 cube_data_to_render = cached_cube["cube_data"]
 
+                orb_e_str = (
+                    f"{cached_cube['orbital_energy_ev']:.3f} eV"
+                    if cached_cube.get("orbital_energy_ev") is not None
+                    else "N/A"
+                )
                 st.markdown(
                     f"""
                     <div style="background-color: #1e293b; border-radius: 8px; padding: 12px 16px; margin: 10px 0; border: 1px solid #334155; color: #f8fafc;">
@@ -138,7 +148,7 @@ def render_tab_3d(res: CalculationResult):
                             {cached_cube['orbital_type']} (Molecular Orbital #{cached_cube['orbital_idx']})
                         </div>
                         <div style="font-size: 0.85rem; color: #cbd5e1; margin-bottom: 8px;">
-                            Energy: <strong style="color: #38bdf8;">{cached_cube['orbital_energy_ev']:.3f} eV</strong> &bull; Method: <span style="color: #e2e8f0;">{cached_cube['method'].upper()}/{cached_cube['basis']}</span>
+                            Energy: <strong style="color: #38bdf8;">{orb_e_str}</strong> &bull; Method: <span style="color: #e2e8f0;">{cached_cube['method'].upper()}/{cached_cube['basis']}</span>
                         </div>
                         <div style="font-size: 0.85rem; display: flex; align-items: center; gap: 16px; flex-wrap: wrap;">
                             <span style="display: inline-flex; align-items: center; color: #93c5fd; font-weight: 500;">

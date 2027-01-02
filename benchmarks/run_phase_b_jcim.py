@@ -60,7 +60,9 @@ def _symmetry_rmsd_pair(smiles: str, xyz_ref: str, xyz_probe: str) -> Tuple[floa
 def step_crest_rmsd(out_dir: Path) -> Dict[str, Any]:
     """Checks whether Energyinator's ibuprofen global min is already among CREST's 12 conformers."""
     en_path = Path("benchmarks/results/compare_standard/checkpoints/comparison/ibuprofen__energyinator_3tier_sp.json")
-    crest_path = Path("benchmarks/results/compare_standard/salvaged_crest_ibuprofen/crest_conformers.xyz")
+    clean_crest_path = out_dir / "crest_ibuprofen_clean" / "crest_conformers.xyz"
+    legacy_crest_path = Path("benchmarks/results/compare_standard/salvaged_crest_ibuprofen/crest_conformers.xyz")
+    crest_path = clean_crest_path if clean_crest_path.exists() else legacy_crest_path
     if not en_path.exists() or not crest_path.exists():
         raise FileNotFoundError(f"Required saved files missing: {en_path} or {crest_path}")
 
@@ -480,7 +482,7 @@ def step_crest_top5_dft(out_dir: Path, threads: int, workers: Optional[int], mem
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Energyinator JCIM Phase B Orchestrator")
-    parser.add_argument("--steps", type=str, default="crest_rmsd,tzvp_11,case_studies,crest_clean,crest_top5_dft")
+    parser.add_argument("--steps", type=str, default="tzvp_11,case_studies,crest_clean,crest_rmsd,crest_top5_dft")
     parser.add_argument("--output-dir", type=str, default="benchmarks/results/phase_b_jcim")
     parser.add_argument("--threads", type=int, default=default_physical_cores())
     parser.add_argument("--workers", type=int, default=2)

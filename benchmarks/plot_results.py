@@ -350,12 +350,11 @@ def plot_tool_comparison(results_dir: Path, fig_dir: Path) -> None:
     ax1.legend(fontsize=8.0, frameon=True)
     ax1.grid(axis="y", alpha=0.25, linestyle=":")
 
-    ax2.axhline(0.5, linestyle="--", color="#dc2626", linewidth=1.1, label="0.5 kcal/mol threshold")
     ax2.set_ylim(0, max(0.6, max_delta * 1.18))
     ax2.set_xticks(x)
     ax2.set_xticklabels(mols, rotation=15, ha="right", fontsize=9)
-    ax2.set_ylabel("$\\Delta E_{\\mathrm{ref}}$ vs best minimum (kcal/mol)", fontsize=10.5)
-    ax2.set_title("B. Global Minimum Recovery (Apples-to-Apples DFT)", fontsize=11.5, fontweight="bold")
+    ax2.set_ylabel("$\\Delta E_{\\mathrm{SP}}$ vs best minimum (kcal/mol)", fontsize=10.5)
+    ax2.set_title("B. Native-Geometry Single-Point DFT Gap ($\\Delta E_{\\mathrm{SP}}$)", fontsize=11.5, fontweight="bold")
     ax2.legend(fontsize=8.0, frameon=True)
     ax2.grid(axis="y", alpha=0.25, linestyle=":")
 
@@ -417,7 +416,7 @@ def plot_case_studies(results_dir: Path, fig_dir: Path) -> None:
         ax1.axis("off")
 
     names = [str(r["name"]).replace(" (3-Tier Opt//SP)", "").replace(" (UKS)", "\n(UKS)") for r in records]
-    times = [float(r.get("elapsed_s") or 0.0) for r in records]
+    times = [float(r.get("cold_start_elapsed_s") or r.get("elapsed_s") or 0.0) for r in records]
     x2 = np.arange(len(names))
     colors = [PALETTE[i % len(PALETTE)] for i in range(len(names))]
     bars2 = ax2.bar(x2, times, color=colors, alpha=0.92, width=0.58)

@@ -39,7 +39,7 @@ def save_conformer_xyz(output_dir: str, conf: ConformerResult, timestamp: str) -
     filepath = os.path.join(output_dir, filename)
 
     with open(filepath, "w", encoding="utf-8") as f:
-        f.write(conf.xyz_optimized.strip() + "\n")
+        f.write((conf.xyz_optimized or conf.xyz_initial or "").strip() + "\n")
 
     conf.output_path = filepath
     return filepath

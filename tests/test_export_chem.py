@@ -26,7 +26,7 @@ def test_generate_orca_input():
         multiplicity=1,
         nprocs=4
     )
-    assert "! B3LYP D3BJ def2-SVP Opt Freq CPCM(water)" in orca_inp
+    assert "! B3LYP D3BJ def2-SVP def2/J Opt Freq CPCM(water)" in orca_inp
     assert "%pal nprocs 4 end" in orca_inp
     assert "* xyz 0 1" in orca_inp
     assert "O " in orca_inp
@@ -86,7 +86,7 @@ def test_generate_run_recipe():
     assert recipe["computational_parameters"]["random_seed"] == 123
     assert recipe["ensemble_results_summary"]["ensemble_dipole_debye"] == 1.85
     assert recipe["ensemble_results_summary"]["conformational_entropy_cal_mol_k"] == 1.38
-    assert recipe["platform"]["energyinator_version"] == "1.3.0"
+    assert recipe["platform"]["energyinator_version"] == "1.4.0"
     assert "rdkit_version" in recipe["platform"]
     assert "xtb_version" in recipe["platform"]
     assert "opt_method" in recipe["computational_parameters"]
@@ -101,11 +101,17 @@ def test_orca_and_gaussian_method_mappings():
     c = ConformerResult(conf_id=0, ff_energy=1.0, xyz_optimized=SAMPLE_XYZ)
 
     orca_pbe = generate_orca_input(conf=c, method="pbe", basis="def2-SVP")
-    assert "! PBE D3BJ def2-SVP" in orca_pbe
+    assert "! PBE D3BJ def2-SVP def2/J" in orca_pbe
     assert "PBE0" not in orca_pbe
 
     orca_pbe0 = generate_orca_input(conf=c, method="pbe0", basis="def2-SVP")
-    assert "! PBE0 D3BJ def2-SVP" in orca_pbe0
+    assert "! PBE0 D3BJ def2-SVP def2/J" in orca_pbe0
+
+    orca_pople = generate_orca_input(conf=c, method="b3lyp", basis="6-31G(d)")
+    assert "! B3LYP D3BJ 6-31G(d) AutoAux" in orca_pople
+
+    gau_mem = generate_gaussian_input(conf=c, method="b3lyp", basis="6-31G(d)", memory="8 GB")
+    assert "%mem=8GB" in gau_mem
 
     orca_mp2 = generate_orca_input(conf=c, method="mp2", basis="def2-SVP")
     assert "! RI-MP2 def2-SVP AutoAux" in orca_mp2
