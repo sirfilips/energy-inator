@@ -35,6 +35,20 @@ def test_dihedral_scan_mmff94():
     assert res["relaxed"] is True
 
 
+def test_dihedral_scan_mmff94s_and_invalid_engine():
+    import pytest
+    res_s = run_dihedral_scan(
+        smiles="CCCC", xyz_str="", atom_indices=(0, 1, 2, 3), step_deg=60, engine="mmff94s", relaxed=True
+    )
+    assert res_s["min_angle"] == 180
+    with pytest.raises(ValueError):
+        run_dihedral_scan(smiles="CCCC", xyz_str="", atom_indices=(0, 1, 2, 3), step_deg=60, engine="xtb")
+    with pytest.raises(ValueError):
+        run_2d_dihedral_scan(
+            smiles="CCCC", xyz_str="", dihedral_1=(0, 1, 2, 3), dihedral_2=(0, 1, 2, 3), step_deg=90, engine="xtb"
+        )
+
+
 def test_dihedral_scan_2d():
     # 2D scan on pentane or butane
     res_2d = run_2d_dihedral_scan(

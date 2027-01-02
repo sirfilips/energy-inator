@@ -1,6 +1,6 @@
 """Energyinator - Hybrid Conformer Generation and Quantum Chemistry Energy Calculator."""
 
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 
 from energyinator.config import CalculationConfig
 from energyinator.models import ConformerResult, CalculationResult

@@ -68,10 +68,14 @@ PROFILES = {
         "use_xtb": False,
         "method": "b3lyp",
         "basis": "6-31G(d)",
-        "solvent": "Water",
+        "solvent": "None / Gas Phase (Vacuum)",
+        "use_sp_refinement": True,
+        "sp_method": "wb97x-d",
+        "sp_basis": "def2-SVP",
+        "sp_solvent": "Water",
         "sp_only": False,
         "calc_freq": False,
-        "desc": "Simulation in aqueous environment using the IEFPCM implicit dielectric continuum model."
+        "desc": "Recommended aqueous protocol: gas-phase B3LYP/6-31G(d) optimization followed by IEFPCM ωB97X-D/def2-SVP single-point refinement (avoids finite-difference PCM gradients)."
     },
     "High Precision (Dispersion-Corrected)": {
         "n_confs": 40,
@@ -608,20 +612,59 @@ def render_sidebar():
         sp_only = st.checkbox("Single-Point only (skip geometry optimization)", value=pref["sp_only"], key=f"sp_{profile_choice}")
         use_sp_refinement = st.checkbox(
             "Single-Point Refinement (Opt // SP)",
-            value=False,
+            value=bool(pref.get("use_sp_refinement", False)),
             disabled=sp_only,
+            key=f"use_sp_{profile_choice}",
             help="Run fast geometry optimization at the selected method/basis, then refine final energies with a higher-level single-point calculation.",
         )
-        sp_method = "wb97x-d"
-        sp_basis = "def2-SVP"
+        sp_method = pref.get("sp_method", "wb97x-d")
+        sp_basis = pref.get("sp_basis", "def2-SVP")
+        sp_solvent_val = None
         if use_sp_refinement and not sp_only:
-            sp_method = st.selectbox("SP Refinement Method:", ["wb97x-d", "b3lyp", "pbe", "mp2"], index=0)
-            sp_basis = st.selectbox("SP Refinement Basis:", ["def2-SVP", "def2-TZVP", "6-311+G(d,p)"], index=0)
+            sp_methods = ["wb97x-d", "b3lyp", "pbe", "mp2"]
+            sp_bases = ["def2-SVP", "def2-TZVP", "6-311+G(d,p)"]
+            sp_method = st.selectbox(
+                "SP Refinement Method:",
+                sp_methods,
+                index=sp_methods.index(sp_method) if sp_method in sp_methods else 0,
+                key=f"sp_m_{profile_choice}",
+            )
+            sp_basis = st.selectbox(
+                "SP Refinement Basis:",
+                sp_bases,
+                index=sp_bases.index(sp_basis) if sp_basis in sp_bases else 0,
+                key=f"sp_b_{profile_choice}",
+            )
+            default_sp_solv = pref.get("sp_solvent", "Same as Opt")
+            sp_solv_options = ["Same as Opt"] + list(SOLVENT_MAP.keys())
+            sp_solv_idx = sp_solv_options.index(default_sp_solv) if default_sp_solv in sp_solv_options else 0
+            sp_solv_choice = st.selectbox(
+                "SP Refinement Solvent (IEFPCM):",
+                sp_solv_options,
+                index=sp_solv_idx,
+                key=f"sp_s_{profile_choice}",
+                help="Select a solvent here while keeping Opt in Gas Phase for fast analytic Opt(gas) // SP(IEFPCM).",
+            )
+            sp_solvent_val = (
+                None
+                if sp_solv_choice == "Same as Opt"
+                else ("gas" if SOLVENT_MAP[sp_solv_choice] is None else SOLVENT_MAP[sp_solv_choice])
+            )
 
     # Electronic and Thermodynamics
     with st.sidebar.expander("Electronic & Thermodynamic Parameters", expanded=False):
-        temp_k = st.number_input("Boltzmann Temperature (K):", value=298.15, step=5.0)
-        calc_freq = st.checkbox("Compute Thermochemistry (Gibbs Delta G, ZPVE)", value=pref.get("calc_freq", False), help="Runs vibrational frequency calculations on the ground state.")
+        temp_k = st.number_input("Boltzmann Temperature (K):", min_value=1.0, value=298.15, step=5.0)
+        calc_freq = st.checkbox("Compute Thermochemistry (Gibbs Delta G, ZPVE)", value=pref.get("calc_freq", False), help="Runs vibrational frequency calculations on the lowest-energy conformer(s).")
+        freq_top_n = 1
+        if calc_freq:
+            freq_top_n = st.number_input(
+                "Conformers for frequencies (0 = all):",
+                min_value=0,
+                max_value=50,
+                value=1,
+                step=1,
+                help="Set to 0 to compute harmonic frequencies on all unique conformers for full Gibbs-weighted Boltzmann populations.",
+            )
         manual_charge = st.number_input("Manual formal charge:", value=0)
         override_charge = st.checkbox("Override formal charge", value=False)
         manual_mult = st.number_input("Manual spin multiplicity:", min_value=1, value=1)
@@ -668,8 +711,10 @@ def render_sidebar():
         "use_sp_refinement": use_sp_refinement and not sp_only,
         "sp_method": sp_method,
         "sp_basis": sp_basis,
+        "sp_solvent_val": sp_solvent_val,
         "temp_k": temp_k,
         "calc_freq": calc_freq,
+        "freq_top_n": int(freq_top_n),
         "manual_charge": manual_charge,
         "override_charge": override_charge,
         "manual_mult": manual_mult,

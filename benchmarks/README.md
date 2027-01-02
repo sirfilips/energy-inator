@@ -2,10 +2,11 @@
 
 This directory provides a **reproducible, resumable, publication-grade benchmark suite** designed to rigorously evaluate **Energyinator** along two axes required for peer-reviewed publications (e.g., *JOSS*, *J. Chem. Educ.*, *ChemRxiv*, or computational chemistry journals):
 
-1. **Part A — Conformational Accuracy (`run_accuracy_benchmark.py`)**: Evaluates 11 curated conformational equilibria across 5 physical interaction classes against literature **CCSD(T)/CBS** reference energies (computing `MAE`, `RMSE`, `Max Error`, `MSE`, $R^2$, and Spearman $\rho$), with automated post-optimization geometric basin verification (dihedrals and Cremer-Pople ring-puckering coordinates).
+1. **Part A — Conformational Accuracy (`run_accuracy_benchmark.py`)**: Evaluates 11 curated conformational equilibria across 5 physical interaction classes against curated high-level literature reference energies (computing `MAE`, `RMSE`, `Max Error`, `MSE`, $R^2$, and Spearman $\rho$), with automated post-optimization geometric basin verification (dihedrals and Cremer-Pople ring-puckering coordinates).
 2. **Part B — 2-Tier vs 3-Tier Speedup & Recovery Ablation (`run_speedup_benchmark.py`)**: Quantifies wall-clock speedup, DFT call reduction, global minimum recovery rate ($\Delta E_{\min} \le 0.10\text{ kcal/mol}$ and symmetry-aware RMSD), and ensemble observable consistency ($\langle\mu\rangle$, $S_{\text{conf}}$) when enabling the intermediate **GFN2-xTB** tier.
 3. **Part C — Parallel & Algorithmic Scaling (`run_scaling_benchmark.py`)**: Compares legacy sequential Hyper-Threading execution (`tight` grid) against physical-core `balanced` execution, auto multi-conformer worker pools (`ProcessPoolExecutor` with isolated `PSI_SCRATCH`), and parallel 3-tier `GFN2-xTB + DFT (+ Opt//SP)` workflows.
-4. **Part D — Publication Figures (`plot_results.py`)**: Automatically produces 300 DPI `.png` and vector `.pdf` figures plus `booktabs` LaTeX (`.tex`) and Markdown (`.md`) tables.
+4. **Part D — Three-Way Open-Source Comparison (`compare_tools.py`) & Case Studies (`run_case_studies.py`)**: Benchmarks Energyinator against `CREST 3.0.2` and `AQME 1.6.0` at a common Psi4 DFT single-point reference level, and evaluates beyond-benchmark systems (polar IEFPCM solvation shifts, protonated cations, open-shell UKS radicals, and dopamine).
+5. **Part E — Publication Figures (`plot_results.py`)**: Automatically produces 300 DPI `.png` and vector `.pdf` figures plus `booktabs` LaTeX (`.tex`) and Markdown (`.md`) tables (`fig1`–`fig6`).
 
 ---
 
@@ -58,10 +59,10 @@ All reference energies are defined as $\Delta E_{\text{ref}} = E(\text{State B})
 | `pentane_tg` | *n*-Pentane | Sterics | TT → TG | 0.614 | W1h-val / ACONF (Gruzman et al., *JPCA* 2009) |
 | `pentane_gg` | *n*-Pentane | Sterics | TT → GG | 0.961 | W1h-val / ACONF (Gruzman et al., *JPCA* 2009) |
 | `pentane_gx` | *n*-Pentane | Sterics | TT → GX⁻ | 2.813 | W1h-val / ACONF (Gruzman et al., *JPCA* 2009) |
-| `difluoroethane_ga` | 1,2-Difluoroethane | Gauche Effect | Gauche → Anti | 0.80 | CCSD(T)/CBS (Wiberg et al., *JPCA* 1995) |
-| `dichloroethane_ag` | 1,2-Dichloroethane | Gauche Effect | Anti → Gauche | 1.15 | CCSD(T)/aug-cc-pVQZ (Wiberg et al., *JPCA* 1995) |
+| `difluoroethane_ga` | 1,2-Difluoroethane | Stereoelectronic (Gauche Effect) | Gauche → Anti | 0.80 | QCISD(T)/MP2 literature (Wiberg et al., *JPC* 1995) |
+| `dichloroethane_ag` | 1,2-Dichloroethane | Stereoelectronic (Gauche Effect) | Anti → Gauche | 1.15 | QCISD(T)/MP2 literature (Wiberg et al., *JPC* 1995) |
 | `butadiene_tg` | 1,3-Butadiene | $\pi$-Conjugation | *s-trans* → *s-gauche* | 2.99 | CCSD(T)/CBS (Feller & Craig, *JPCA* 2009) |
 | `ethanediol_ga` | 1,2-Ethanediol | H-Bond | tGg' → tTt | 3.34 | CCSD(T)/CBS (Howard et al., *JACS* 2005) |
-| `fluoroethanol_ga` | 2-Fluoroethanol | H-Bond | Gg' → Tt | 1.80 | CCSD(T)/aug-cc-pVTZ (Dixon & Smart; Radom et al.) |
-| `cyclohexane_ct` | Cyclohexane | Ring Strain | Chair → Twist-Boat | 5.97 | DLPNO-CCSD(T)/CBS (Squillacote et al., *JACS* 1975) |
-| `methylcyclohexane_ea` | Methylcyclohexane | Ring Strain | Eq → Ax Chair | 1.75 | CCSD(T)/CBS A-value (Eliel & Wilen 1994) |
+| `fluoroethanol_ga` | 2-Fluoroethanol | H-Bond | Gg' → Tt | 1.80 | MP2/TZP literature (Dixon & Smart, *JPC* 1991) |
+| `cyclohexane_ct` | Cyclohexane | Ring Strain | Chair → Twist-Boat | 5.97 | Provisional electronic gap; cf. Squillacote et al., *JACS* 1975, 97, 3244 (exp. IR) |
+| `methylcyclohexane_ea` | Methylcyclohexane | Ring Strain | Eq → Ax Chair | 1.75 | Experimental *A*-value (Eliel & Wilen 1994) |

@@ -7,6 +7,7 @@ Generates standard input files for external HPC quantum chemistry packages:
   - Reproducible FAIR Run Recipe metadata (.json)
 """
 
+import re
 import sys
 import platform
 from datetime import datetime
@@ -20,27 +21,44 @@ from energyinator.geometry import parse_xyz
 
 ORCA_SOLVENT_MAP = {
     "water": "water",
+    "h2o": "water",
     "chloroform": "chloroform",
     "dmso": "dmso",
     "methanol": "methanol",
     "toluene": "toluene",
     "acetonitrile": "acetonitrile",
     "dcm": "dichloromethane",
+    "dichloromethane": "dichloromethane",
     "thf": "thf",
     "ethanol": "ethanol"
 }
 
 GAUSSIAN_SOLVENT_MAP = {
     "water": "water",
+    "h2o": "water",
     "chloroform": "chloroform",
     "dmso": "dmso",
     "methanol": "methanol",
     "toluene": "toluene",
     "acetonitrile": "acetonitrile",
     "dcm": "dichloromethane",
+    "dichloromethane": "dichloromethane",
     "thf": "tetrahydrofuran",
     "ethanol": "ethanol"
 }
+
+GAUSSIAN_BASIS_MAP = {
+    "def2-svp": "Def2SVP",
+    "def2-tzvp": "Def2TZVP",
+    "def2-tzvpp": "Def2TZVPP",
+    "def2-qzvp": "Def2QZVP",
+}
+
+
+def _normalize_gaussian_basis(basis: str) -> str:
+    """Normalizes basis set names to valid Gaussian keywords (e.g. def2-SVP -> Def2SVP)."""
+    b_raw = (basis or "").strip()
+    return GAUSSIAN_BASIS_MAP.get(b_raw.lower(), b_raw)
 
 
 def generate_orca_input(
@@ -79,7 +97,14 @@ def generate_orca_input(
     if solv_clean and solv_clean in ORCA_SOLVENT_MAP:
         cpc_str = f"CPCM({ORCA_SOLVENT_MAP[solv_clean]})"
 
-    route_line = f"! {route_method} {basis} {calc_type} {cpc_str}".strip()
+    if m == "mp2":
+        aux_str = "AutoAux"
+    elif m in ("b3lyp", "wb97x-d", "pbe", "pbe0"):
+        aux_str = "def2/J" if (basis or "").strip().lower().startswith("def2-") else "AutoAux"
+    else:
+        aux_str = ""
+    route_parts = [route_method, basis, aux_str, calc_type, cpc_str]
+    route_line = "! " + " ".join(p for p in route_parts if p).strip()
 
     delta_e = conf.delta_dft_kcalmol if conf.delta_dft_kcalmol is not None else 0.0
     lines = [
@@ -137,13 +162,15 @@ def generate_gaussian_input(
     if solv_clean and solv_clean in GAUSSIAN_SOLVENT_MAP:
         scrf_str = f"scrf=(pcm,solvent={GAUSSIAN_SOLVENT_MAP[solv_clean]})"
 
-    route = f"#p {gau_method}/{basis} {calc_type} {scrf_str}".strip()
+    gau_basis = _normalize_gaussian_basis(basis)
+    route = f"#p {gau_method}/{gau_basis} {calc_type} {scrf_str}".strip()
 
+    gau_mem = re.sub(r"\s+", "", str(memory or "8GB"))
     delta_e = conf.delta_dft_kcalmol if conf.delta_dft_kcalmol is not None else 0.0
     lines = [
         f"%chk={chk_filename}",
         f"%nprocshared={nprocs}",
-        f"%mem={memory}",
+        f"%mem={gau_mem}",
         route,
         "",
         f"Energyinator Conformer {conf.conf_id} Optimization (Delta E = {delta_e:.2f} kcal/mol)",
@@ -240,6 +267,9 @@ def generate_run_recipe(
             "basis": res.basis,
             "opt_method": getattr(res, "opt_method", None),
             "opt_basis": getattr(res, "opt_basis", None),
+            "opt_solvent": getattr(res, "opt_solvent", None),
+            "sp_solvent": getattr(res, "sp_solvent", None),
+            "solvent_fallback_occurred": getattr(res, "solvent_fallback_occurred", False),
             "dft_grid_preset": getattr(res, "dft_grid_preset", None),
             "n_workers_used": getattr(res, "n_workers_used", 1),
             "force_field": res.force_field,
@@ -262,6 +292,10 @@ def generate_run_recipe(
             "ensemble_gap_ev": getattr(res, "ensemble_gap_ev", None),
             "conformational_entropy_cal_mol_k": getattr(res, "conformational_entropy_cal_mol_k", None),
             "conformational_free_energy_kcalmol": getattr(res, "conformational_free_energy_kcalmol", None),
+            "conformational_entropy_term_kcalmol": getattr(
+                res, "conformational_entropy_term_kcalmol", res.conformational_free_energy_kcalmol
+            ),
+            "conformational_gibbs_total_kcalmol": getattr(res, "conformational_gibbs_total_kcalmol", None),
             "elapsed_seconds": res.elapsed_time
         }
     }

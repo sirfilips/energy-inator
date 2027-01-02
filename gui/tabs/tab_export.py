@@ -82,6 +82,8 @@ def render_tab_export(res: CalculationResult):
             "Delta E FF": f"{c.delta_ff_kcalmol:.2f}" if c.delta_ff_kcalmol is not None else "-",
             "XYZ File": os.path.basename(c.output_path) if c.output_path else ""
         })
+        if any(getattr(x, "spin_s2", None) is not None for x in res.conformers):
+            row["Spin ⟨S²⟩"] = f"{c.spin_s2:.6f}" if getattr(c, "spin_s2", None) is not None else "-"
         table_rows.append(row)
 
     df_display = pd.DataFrame(table_rows)

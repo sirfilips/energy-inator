@@ -36,19 +36,23 @@ def render_tab_thermo(res: CalculationResult):
             "Energy Cluster Size": c.degeneracy
         } for c in res.conformers])
 
+        use_gibbs_plot = bool(res.conformers) and all(c.delta_gibbs_kcalmol is not None for c in res.conformers)
+        rel_col = "Delta_G_kcalmol" if use_gibbs_plot else "Delta_E_kcalmol"
+        rel_label = "Delta G (kcal/mol)" if use_gibbs_plot else "Delta E (kcal/mol)"
+
         with col_g1:
-            st.markdown("#### Relative Energy Spectrum (Delta E)")
+            st.markdown(f"#### Relative Energy Spectrum ({'Delta G' if use_gibbs_plot else 'Delta E'})")
             fig_bar = px.bar(
                 df_chart,
                 x="Conformer",
-                y="Delta_E_kcalmol",
-                color="Delta_E_kcalmol",
+                y=rel_col,
+                color=rel_col,
                 color_continuous_scale="Plasma",
-                labels={"Delta_E_kcalmol": "Delta E (kcal/mol)", "Boltzmann_Pop": "Population (%)"},
+                labels={rel_col: rel_label, "Boltzmann_Pop": "Population (%)"},
                 hover_data={"Boltzmann_Pop": ":.2f%"},
-                title="Energy Difference Relative to Ground State"
+                title="Free Energy Difference Relative to Ground State" if use_gibbs_plot else "Energy Difference Relative to Ground State"
             )
-            fig_bar.update_layout(xaxis_title="Conformer", yaxis_title="Delta E (kcal/mol)")
+            fig_bar.update_layout(xaxis_title="Conformer", yaxis_title=rel_label)
             st_plotly_stretched(fig_bar)
 
         with col_g2:
@@ -73,14 +77,21 @@ def render_tab_thermo(res: CalculationResult):
         st.caption("Macroscopic observable properties computed as Boltzmann-weighted averages across the full ensemble:")
 
         c_ens1, c_ens2, c_ens3, c_ens4 = st.columns(4)
+        dip_label = "Mean Dipole ⟨μ⟩ (COM)" if getattr(res, "formal_charge", 0) != 0 else "Mean Dipole ⟨μ⟩"
+        dip_help = (
+            "Origin-dependent for charged species; evaluated at Psi4 center of mass."
+            if getattr(res, "formal_charge", 0) != 0
+            else None
+        )
         c_ens1.metric(
-            label="Mean Dipole ⟨μ⟩",
+            label=dip_label,
             value=f"{ens_dip:.2f} D" if ens_dip is not None else "-",
             delta=f"Ground: {res.conformers[0].dipole_debye:.2f} D" if (res.conformers and res.conformers[0].dipole_debye is not None) else None,
-            delta_color="off"
+            delta_color="off",
+            help=dip_help,
         )
         c_ens2.metric(
-            label="Mean Band Gap ⟨Gap⟩",
+            label="Mean HOMO–LUMO Gap ⟨Gap⟩",
             value=f"{ens_gap:.2f} eV" if ens_gap is not None else "-",
             delta=f"Ground: {res.conformers[0].gap_ev:.2f} eV" if (res.conformers and res.conformers[0].gap_ev is not None) else None,
             delta_color="off"
@@ -165,7 +176,7 @@ def render_tab_thermo(res: CalculationResult):
     if has_orbitals:
         st.markdown("---")
         st.markdown("#### Frontier Electronic Structure (HOMO – LUMO)")
-        st.caption("Frontier molecular orbital energy levels, fundamental band gap, and conceptual DFT reactivity indices:")
+        st.caption("Frontier molecular orbital energy levels, HOMO–LUMO gap, and approximate conceptual DFT reactivity indices:")
 
         conf_hl_options = [c for c in res.conformers if c.homo_ev is not None and c.lumo_ev is not None]
         c_hl1, c_hl2 = st.columns([1.2, 2])
@@ -192,7 +203,7 @@ def render_tab_thermo(res: CalculationResult):
             <div class="info-card">
                 <span class="metric-badge">HOMO: {homo_val:.2f} eV</span>
                 <span class="metric-badge">LUMO: {lumo_val:.2f} eV</span>
-                <span class="metric-badge">Band Gap: {gap_val:.2f} eV</span>
+                <span class="metric-badge">HOMO–LUMO Gap: {gap_val:.2f} eV</span>
                 <br><br>
                 <span class="metric-badge">Ionization Potential (IP): {ip_approx:.2f} eV</span>
                 <span class="metric-badge">Electron Affinity (EA): {ea_approx:.2f} eV</span>

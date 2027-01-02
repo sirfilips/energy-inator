@@ -35,8 +35,18 @@ def render_hero_summary(res: CalculationResult):
     dipole_str = f"⟨μ⟩ = {ens_dip:.2f} D" if ens_dip is not None else (f"{best_conf.dipole_debye:.2f} D" if best_conf and best_conf.dipole_debye is not None else "-")
     gap_str = f"⟨Gap⟩ = {ens_gap:.2f} eV" if ens_gap is not None else (f"{best_conf.gap_ev:.2f} eV" if best_conf and best_conf.gap_ev is not None else "-")
     solv_label = res.solvent.capitalize() if res.solvent else "Gas / Vacuum"
+    opt_solv = getattr(res, "opt_solvent", None)
+    sp_solv = getattr(res, "sp_solvent", None)
+    if opt_solv or sp_solv:
+        if sp_solv and sp_solv != opt_solv:
+            solv_label = f"Opt: {opt_solv or 'gas'} // SP: {sp_solv}"
 
     with st.container(border=True):
+        if getattr(res, "solvent_fallback_occurred", False):
+            st.warning(
+                "PCMSolver failed on at least one conformer; gas-phase fallback occurred "
+                "(check result.json / calculation_recipe.json)."
+            )
         col_hdr1, col_hdr2 = st.columns([3, 2])
         if is_direct and not is_iso:
             title_txt = f"#### Direct Calculation Summary — {len(res.conformers)} distinct structures"

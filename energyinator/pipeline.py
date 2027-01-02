@@ -36,6 +36,38 @@ from energyinator.io import setup_run_logger, close_run_logger, save_conformer_x
 logger = logging.getLogger("energyinator")
 
 
+def _normalize_solvent_val(solvent: Optional[str]) -> Optional[str]:
+    """Normalizes gas/vacuum/none solvent strings to None, else returns lowercase name."""
+    if not solvent:
+        return None
+    s = str(solvent).strip().lower()
+    if s in ("", "none", "gas", "vacuum"):
+        return None
+    return s
+
+
+def _filter_partial_pcm_fallbacks(items, outs, solvent_requested: Optional[str], stage_label: str):
+    """Prevents mixing gas-phase fallback energies with IEFPCM-solvated conformers."""
+    if _normalize_solvent_val(solvent_requested) is None:
+        return items, outs, False
+    valid_pairs = [(x, o) for x, o in zip(items, outs) if o is not None]
+    if not valid_pairs:
+        return items, outs, False
+    fb_flags = [bool(o.get("solvent_fallback_occurred")) for _, o in valid_pairs]
+    if any(fb_flags) and not all(fb_flags):
+        kept_items = [x for (x, o) in valid_pairs if not o.get("solvent_fallback_occurred")]
+        kept_outs = [o for (x, o) in valid_pairs if not o.get("solvent_fallback_occurred")]
+        dropped = sum(1 for f in fb_flags if f)
+        logger.warning(
+            "PCMSolver failed on %d conformer(s) during %s; dropping gas-phase fallback entries "
+            "to avoid mixing gas-phase and IEFPCM energies in the same ensemble.",
+            dropped,
+            stage_label,
+        )
+        return kept_items, kept_outs, True
+    return items, outs, any(fb_flags)
+
+
 def _build_checkpoint_key(stage: str, kwargs: Dict[str, Any]) -> Dict[str, Any]:
     """Builds a deterministic metadata signature for validating a conformer checkpoint."""
     xyz_text = (kwargs.get("xyz_block") or "").strip()
@@ -199,7 +231,7 @@ def _export_fair_and_json(
             best_conf,
             method=res.method,
             basis=res.basis,
-            solvent=config.solvent,
+            solvent=res.solvent,
             charge=charge,
             multiplicity=multiplicity,
             nprocs=config.psi4_threads
@@ -211,7 +243,7 @@ def _export_fair_and_json(
             best_conf,
             method=res.method,
             basis=res.basis,
-            solvent=config.solvent,
+            solvent=res.solvent,
             charge=charge,
             multiplicity=multiplicity,
             nprocs=config.psi4_threads,
@@ -338,10 +370,12 @@ def _run_search_pipeline(config: CalculationConfig) -> CalculationResult:
                     threads=config.psi4_threads,
                     n_workers=config.n_workers,
                 )
-                if xtb_refined:
+                if xtb_refined and any(c.xtb_energy_hartree is not None for c in xtb_refined):
                     xtb_used = True
                     xtb_method_used = config.xtb_method.upper()
                     confs_for_dft = xtb_refined
+                elif xtb_refined:
+                    logger.warning("GFN-xTB refinement produced no converged xTB energies; keeping classical ordering.")
             else:
                 logger.warning("xTB requested but executable not found on system. Proceeding with standard DFT workflow.")
 
@@ -404,6 +438,12 @@ def _run_search_pipeline(config: CalculationConfig) -> CalculationResult:
         opt_basis_used: Optional[str] = None
         opt_method_record: Optional[str] = None
         method_fallback_occurred = False
+        solvent_fallback_occurred = False
+        confs_for_dft, dft_outs, fb_opt = _filter_partial_pcm_fallbacks(
+            confs_for_dft, dft_outs, config.solvent, "opt/sp"
+        )
+        if fb_opt:
+            solvent_fallback_occurred = True
 
         for c_in, calc_out in zip(confs_for_dft, dft_outs):
             if calc_out is not None:
@@ -411,6 +451,8 @@ def _run_search_pipeline(config: CalculationConfig) -> CalculationResult:
                 effective_method_used = opt_method_used
                 if calc_out.get("method_fallback_occurred"):
                     method_fallback_occurred = True
+                if calc_out.get("solvent_fallback_occurred"):
+                    solvent_fallback_occurred = True
                 c_res = ConformerResult(
                     conf_id=c_in.conf_id,
                     ff_energy=c_in.ff_energy,
@@ -427,6 +469,7 @@ def _run_search_pipeline(config: CalculationConfig) -> CalculationResult:
                     homo_ev=calc_out.get("homo_ev"),
                     lumo_ev=calc_out.get("lumo_ev"),
                     gap_ev=calc_out.get("gap_ev"),
+                    spin_s2=calc_out.get("spin_s2"),
                     xyz_initial=c_in.xyz_initial,
                     xyz_optimized=calc_out["xyz_optimized"]
                 )
@@ -455,6 +498,17 @@ def _run_search_pipeline(config: CalculationConfig) -> CalculationResult:
             and config.sp_refinement_basis
             and not config.sp_only
         )
+        opt_solv_norm = _normalize_solvent_val(config.solvent)
+        sp_solvent_eff = (
+            _normalize_solvent_val(config.sp_solvent)
+            if config.sp_solvent is not None
+            else opt_solv_norm
+        )
+        if config.sp_solvent is not None and not sp_refinement_active:
+            logger.warning(
+                "sp_solvent='%s' was specified without sp_refinement_method/sp_refinement_basis; ignoring sp_solvent.",
+                config.sp_solvent,
+            )
         if sp_refinement_active:
             sp_grid = "tight" if config.dft_grid_preset == "tight" else "balanced"
             logger.info(
@@ -470,7 +524,7 @@ def _run_search_pipeline(config: CalculationConfig) -> CalculationResult:
                     "method": config.sp_refinement_method,
                     "basis": config.sp_refinement_basis,
                     "sp_only": True,
-                    "solvent": config.solvent,
+                    "solvent": sp_solvent_eff,
                     "calc_frequencies": False,
                     "smiles_label": f"{smiles_clean}_sp",
                     "temperature_k": config.temperature_k,
@@ -490,6 +544,11 @@ def _run_search_pipeline(config: CalculationConfig) -> CalculationResult:
                 desc="Psi4 SP Refine",
             )
             max_workers_used = max(max_workers_used, sp_workers)
+            unique_confs, sp_outs, fb_sp = _filter_partial_pcm_fallbacks(
+                unique_confs, sp_outs, sp_solvent_eff, "sp_refine"
+            )
+            if fb_sp:
+                solvent_fallback_occurred = True
             refined_confs: List[ConformerResult] = []
             dropped_confs: List[int] = []
             for c, sp_out in zip(unique_confs, sp_outs):
@@ -497,16 +556,21 @@ def _run_search_pipeline(config: CalculationConfig) -> CalculationResult:
                     effective_method_used = sp_out.get("method_used", config.sp_refinement_method)
                     if sp_out.get("method_fallback_occurred"):
                         method_fallback_occurred = True
+                    if sp_out.get("solvent_fallback_occurred"):
+                        solvent_fallback_occurred = True
                     c.dft_energy_hartree = sp_out["energy_hartree"]
                     c.dft_energy_kcalmol = sp_out["energy_kcalmol"]
                     c.dft_energy_ev = sp_out["energy_ev"]
-                    c.dipole_debye = sp_out.get("dipole_debye", c.dipole_debye)
+                    if sp_out.get("dipole_debye") is not None:
+                        c.dipole_debye = sp_out.get("dipole_debye")
                     if sp_out.get("homo_ev") is not None:
                         c.homo_ev = sp_out.get("homo_ev")
                     if sp_out.get("lumo_ev") is not None:
                         c.lumo_ev = sp_out.get("lumo_ev")
                     if sp_out.get("gap_ev") is not None:
                         c.gap_ev = sp_out.get("gap_ev")
+                    if sp_out.get("spin_s2") is not None:
+                        c.spin_s2 = sp_out.get("spin_s2")
                     refined_confs.append(c)
                 else:
                     dropped_confs.append(c.conf_id)
@@ -564,6 +628,8 @@ def _run_search_pipeline(config: CalculationConfig) -> CalculationResult:
             max_workers_used = max(max_workers_used, freq_workers)
             for i, freq_out in enumerate(freq_outs):
                 if freq_out:
+                    if freq_out.get("solvent_fallback_occurred"):
+                        solvent_fallback_occurred = True
                     c = unique_confs[i]
                     raw_gibbs = freq_out.get("gibbs_hartree")
                     raw_enthalpy = freq_out.get("enthalpy_hartree")
@@ -571,7 +637,10 @@ def _run_search_pipeline(config: CalculationConfig) -> CalculationResult:
                     if sp_refinement_active and e_opt is not None and c.dft_energy_hartree is not None:
                         shift = c.dft_energy_hartree - e_opt
                         c.gibbs_hartree = (raw_gibbs + shift) if raw_gibbs is not None else None
-                        c.enthalpy_hartree = (raw_enthalpy + shift) if raw_enthalpy is not None else None
+                        if _normalize_solvent_val(sp_solvent_eff) != _normalize_solvent_val(config.solvent):
+                            c.enthalpy_hartree = None
+                        else:
+                            c.enthalpy_hartree = (raw_enthalpy + shift) if raw_enthalpy is not None else None
                     else:
                         c.gibbs_hartree = raw_gibbs
                         c.enthalpy_hartree = raw_enthalpy
@@ -604,9 +673,19 @@ def _run_search_pipeline(config: CalculationConfig) -> CalculationResult:
         # 12. Summary result building
         best_conf = processed_confs[0]
         worst_conf = processed_confs[-1]
+        e_valid = [c for c in processed_confs if c.dft_energy_hartree is not None]
+        min_e_conf = min(e_valid, key=lambda c: c.dft_energy_hartree) if e_valid else best_conf
+        max_e_conf = max(e_valid, key=lambda c: c.dft_energy_hartree) if e_valid else worst_conf
         elapsed = time.time() - start_time
 
         has_freqs = any(c.gibbs_hartree is not None for c in processed_confs)
+
+        effective_solvent = sp_solvent_eff if sp_refinement_active else _normalize_solvent_val(config.solvent)
+        if solvent_fallback_occurred:
+            logger.warning(
+                "PCMSolver failed on at least one conformer; gas-phase fallback occurred "
+                "(recorded in result.json / calculation_recipe.json as solvent_fallback_occurred=true)."
+            )
 
         res = CalculationResult(
             smiles=config.smiles,
@@ -615,19 +694,19 @@ def _run_search_pipeline(config: CalculationConfig) -> CalculationResult:
             method=effective_method_used,
             basis=effective_basis_used,
             force_field=effective_ff,
-            solvent=config.solvent,
+            solvent=effective_solvent,
             used_xtb=xtb_used,
             xtb_method=xtb_method_used,
             total_generated=len(initial_ids),
             unique_ff=len(selected_confs),
             calculated_dft=len(conformer_results),
             unique_dft=len(processed_confs),
-            min_energy_hartree=best_conf.dft_energy_hartree,
-            min_energy_kcalmol=best_conf.dft_energy_kcalmol,
-            min_energy_ev=best_conf.dft_energy_ev,
-            max_energy_hartree=worst_conf.dft_energy_hartree,
-            max_energy_kcalmol=worst_conf.dft_energy_kcalmol,
-            max_energy_ev=worst_conf.dft_energy_ev,
+            min_energy_hartree=min_e_conf.dft_energy_hartree,
+            min_energy_kcalmol=min_e_conf.dft_energy_kcalmol,
+            min_energy_ev=min_e_conf.dft_energy_ev,
+            max_energy_hartree=max_e_conf.dft_energy_hartree,
+            max_energy_kcalmol=max_e_conf.dft_energy_kcalmol,
+            max_energy_ev=max_e_conf.dft_energy_ev,
             has_frequencies=has_freqs,
             best_xyz_optimized=best_conf.xyz_optimized,
             best_output_path=best_conf.output_path,
@@ -639,6 +718,8 @@ def _run_search_pipeline(config: CalculationConfig) -> CalculationResult:
             ensemble_gap_ev=ensemble_props.get("ensemble_gap_ev"),
             conformational_entropy_cal_mol_k=ensemble_props.get("conformational_entropy_cal_mol_k"),
             conformational_free_energy_kcalmol=ensemble_props.get("conformational_free_energy_kcalmol"),
+            conformational_entropy_term_kcalmol=ensemble_props.get("conformational_entropy_term_kcalmol"),
+            conformational_gibbs_total_kcalmol=ensemble_props.get("conformational_gibbs_total_kcalmol"),
             conformers=processed_confs,
             elapsed_time=elapsed,
             output_dir=output_dir,
@@ -651,6 +732,9 @@ def _run_search_pipeline(config: CalculationConfig) -> CalculationResult:
             random_seed=config.random_seed,
             opt_method=opt_method_record,
             opt_basis=opt_basis_used,
+            opt_solvent=config.solvent if sp_refinement_active else None,
+            sp_solvent=sp_solvent_eff if sp_refinement_active else None,
+            solvent_fallback_occurred=solvent_fallback_occurred,
             n_workers_used=max_workers_used,
             dft_grid_preset=config.dft_grid_preset,
         )
@@ -859,6 +943,12 @@ def run_direct_energy_pipeline(config: CalculationConfig) -> CalculationResult:
         opt_method_record: Optional[str] = None
         opt_basis_used: Optional[str] = None
         method_fallback_occurred = False
+        solvent_fallback_occurred = False
+        prepared_confs, direct_outs, fb_dir = _filter_partial_pcm_fallbacks(
+            prepared_confs, direct_outs, config.solvent, "direct_opt/sp"
+        )
+        if fb_dir:
+            solvent_fallback_occurred = True
 
         for c_in, calc_out in zip(prepared_confs, direct_outs):
             if calc_out is not None:
@@ -866,6 +956,8 @@ def run_direct_energy_pipeline(config: CalculationConfig) -> CalculationResult:
                 effective_method_used = opt_method_used
                 if calc_out.get("method_fallback_occurred"):
                     method_fallback_occurred = True
+                if calc_out.get("solvent_fallback_occurred"):
+                    solvent_fallback_occurred = True
                 c_res = ConformerResult(
                     conf_id=c_in.conf_id,
                     ff_energy=c_in.ff_energy,
@@ -889,6 +981,7 @@ def run_direct_energy_pipeline(config: CalculationConfig) -> CalculationResult:
                     homo_ev=calc_out.get("homo_ev"),
                     lumo_ev=calc_out.get("lumo_ev"),
                     gap_ev=calc_out.get("gap_ev"),
+                    spin_s2=calc_out.get("spin_s2"),
                     xyz_initial=c_in.xyz_initial,
                     xyz_optimized=calc_out["xyz_optimized"],
                     smiles=c_in.smiles,
@@ -904,7 +997,21 @@ def run_direct_energy_pipeline(config: CalculationConfig) -> CalculationResult:
             raise RuntimeError("None of the specified conformers were calculated successfully with Psi4.")
 
         # 4.5 Optional Single-Point Refinement (Opt // SP) in direct mode
-        if config.sp_refinement_method and config.sp_refinement_basis and not config.sp_only:
+        sp_refinement_active = bool(
+            config.sp_refinement_method and config.sp_refinement_basis and not config.sp_only
+        )
+        direct_opt_solv_norm = _normalize_solvent_val(config.solvent)
+        sp_solvent_eff = (
+            _normalize_solvent_val(config.sp_solvent)
+            if config.sp_solvent is not None
+            else direct_opt_solv_norm
+        )
+        if config.sp_solvent is not None and not sp_refinement_active:
+            logger.warning(
+                "sp_solvent='%s' was specified without sp_refinement_method/sp_refinement_basis; ignoring sp_solvent.",
+                config.sp_solvent,
+            )
+        if sp_refinement_active:
             sp_grid = "tight" if config.dft_grid_preset == "tight" else "balanced"
             logger.info(
                 f"Direct Single-Point refinement (Opt // SP): evaluating {len(conformer_results)} conformer(s) "
@@ -919,7 +1026,7 @@ def run_direct_energy_pipeline(config: CalculationConfig) -> CalculationResult:
                     "method": config.sp_refinement_method,
                     "basis": config.sp_refinement_basis,
                     "sp_only": True,
-                    "solvent": config.solvent,
+                    "solvent": sp_solvent_eff,
                     "calc_frequencies": False,
                     "smiles_label": f"{c.display_name}_sp",
                     "temperature_k": config.temperature_k,
@@ -939,6 +1046,11 @@ def run_direct_energy_pipeline(config: CalculationConfig) -> CalculationResult:
                 desc="Psi4 SP Refine",
             )
             max_workers_used = max(max_workers_used, sp_workers)
+            conformer_results, sp_outs, fb_dsp = _filter_partial_pcm_fallbacks(
+                conformer_results, sp_outs, sp_solvent_eff, "direct_sp_refine"
+            )
+            if fb_dsp:
+                solvent_fallback_occurred = True
             refined_direct: List[ConformerResult] = []
             dropped_direct: List[str] = []
             for c, sp_out in zip(conformer_results, sp_outs):
@@ -946,6 +1058,8 @@ def run_direct_energy_pipeline(config: CalculationConfig) -> CalculationResult:
                     effective_method_used = sp_out.get("method_used", config.sp_refinement_method)
                     if sp_out.get("method_fallback_occurred"):
                         method_fallback_occurred = True
+                    if sp_out.get("solvent_fallback_occurred"):
+                        solvent_fallback_occurred = True
                     old_e = c.dft_energy_hartree
                     new_e = sp_out["energy_hartree"]
                     if old_e is not None and new_e is not None:
@@ -953,17 +1067,23 @@ def run_direct_energy_pipeline(config: CalculationConfig) -> CalculationResult:
                         if c.gibbs_hartree is not None:
                             c.gibbs_hartree += shift
                         if c.enthalpy_hartree is not None:
-                            c.enthalpy_hartree += shift
+                            if _normalize_solvent_val(sp_solvent_eff) != direct_opt_solv_norm:
+                                c.enthalpy_hartree = None
+                            else:
+                                c.enthalpy_hartree += shift
                     c.dft_energy_hartree = new_e
                     c.dft_energy_kcalmol = sp_out["energy_kcalmol"]
                     c.dft_energy_ev = sp_out["energy_ev"]
-                    c.dipole_debye = sp_out.get("dipole_debye", c.dipole_debye)
+                    if sp_out.get("dipole_debye") is not None:
+                        c.dipole_debye = sp_out.get("dipole_debye")
                     if sp_out.get("homo_ev") is not None:
                         c.homo_ev = sp_out.get("homo_ev")
                     if sp_out.get("lumo_ev") is not None:
                         c.lumo_ev = sp_out.get("lumo_ev")
                     if sp_out.get("gap_ev") is not None:
                         c.gap_ev = sp_out.get("gap_ev")
+                    if sp_out.get("spin_s2") is not None:
+                        c.spin_s2 = sp_out.get("spin_s2")
                     refined_direct.append(c)
                 else:
                     dropped_direct.append(c.display_name)
@@ -978,6 +1098,8 @@ def run_direct_energy_pipeline(config: CalculationConfig) -> CalculationResult:
                 opt_method_record = opt_method_used
                 opt_basis_used = config.psi4_basis
                 effective_basis_used = config.sp_refinement_basis
+            else:
+                sp_refinement_active = False
 
         # Re-evaluate is_isomeric_set on successfully calculated conformers
         calc_sigs = []
@@ -1015,14 +1137,23 @@ def run_direct_energy_pipeline(config: CalculationConfig) -> CalculationResult:
         # 6. Export Excel
         excel_path = export_results_excel(output_dir, processed_confs, timestamp)
 
-        best_conf = min(processed_confs, key=lambda c: c.dft_energy_hartree)
-        worst_conf = max(processed_confs, key=lambda c: c.dft_energy_hartree)
+        best_conf = processed_confs[0]
+        worst_conf = processed_confs[-1]
+        min_e_conf = min(processed_confs, key=lambda c: c.dft_energy_hartree)
+        max_e_conf = max(processed_confs, key=lambda c: c.dft_energy_hartree)
         elapsed = time.time() - start_time
         has_freqs = any(c.gibbs_hartree is not None for c in processed_confs)
 
         rep_smiles = best_conf.smiles or raw_smiles[0]
         rep_charge = best_conf.formal_charge if best_conf.formal_charge is not None else 0
         rep_mult = best_conf.spin_multiplicity if best_conf.spin_multiplicity is not None else 1
+
+        effective_solvent = sp_solvent_eff if sp_refinement_active else direct_opt_solv_norm
+        if solvent_fallback_occurred:
+            logger.warning(
+                "PCMSolver failed on at least one conformer in direct mode; gas-phase fallback occurred "
+                "(recorded as solvent_fallback_occurred=true)."
+            )
 
         res = CalculationResult(
             smiles=rep_smiles,
@@ -1031,19 +1162,19 @@ def run_direct_energy_pipeline(config: CalculationConfig) -> CalculationResult:
             method=effective_method_used,
             basis=effective_basis_used,
             force_field=effective_ff,
-            solvent=config.solvent,
+            solvent=effective_solvent,
             used_xtb=xtb_used,
             xtb_method=xtb_method_used,
             total_generated=len(target_entries),
             unique_ff=len(prepared_confs),
             calculated_dft=len(conformer_results),
             unique_dft=len(processed_confs),
-            min_energy_hartree=best_conf.dft_energy_hartree,
-            min_energy_kcalmol=best_conf.dft_energy_kcalmol,
-            min_energy_ev=best_conf.dft_energy_ev,
-            max_energy_hartree=worst_conf.dft_energy_hartree,
-            max_energy_kcalmol=worst_conf.dft_energy_kcalmol,
-            max_energy_ev=worst_conf.dft_energy_ev,
+            min_energy_hartree=min_e_conf.dft_energy_hartree,
+            min_energy_kcalmol=min_e_conf.dft_energy_kcalmol,
+            min_energy_ev=min_e_conf.dft_energy_ev,
+            max_energy_hartree=max_e_conf.dft_energy_hartree,
+            max_energy_kcalmol=max_e_conf.dft_energy_kcalmol,
+            max_energy_ev=max_e_conf.dft_energy_ev,
             has_frequencies=has_freqs,
             best_xyz_optimized=best_conf.xyz_optimized,
             best_output_path=best_conf.output_path,
@@ -1055,6 +1186,8 @@ def run_direct_energy_pipeline(config: CalculationConfig) -> CalculationResult:
             ensemble_gap_ev=ensemble_props.get("ensemble_gap_ev"),
             conformational_entropy_cal_mol_k=ensemble_props.get("conformational_entropy_cal_mol_k"),
             conformational_free_energy_kcalmol=ensemble_props.get("conformational_free_energy_kcalmol"),
+            conformational_entropy_term_kcalmol=ensemble_props.get("conformational_entropy_term_kcalmol"),
+            conformational_gibbs_total_kcalmol=ensemble_props.get("conformational_gibbs_total_kcalmol"),
             conformers=processed_confs,
             elapsed_time=elapsed,
             output_dir=output_dir,
@@ -1067,6 +1200,9 @@ def run_direct_energy_pipeline(config: CalculationConfig) -> CalculationResult:
             random_seed=config.random_seed,
             opt_method=opt_method_record,
             opt_basis=opt_basis_used,
+            opt_solvent=config.solvent if sp_refinement_active else None,
+            sp_solvent=sp_solvent_eff if sp_refinement_active else None,
+            solvent_fallback_occurred=solvent_fallback_occurred,
             n_workers_used=max_workers_used,
             dft_grid_preset=config.dft_grid_preset,
         )

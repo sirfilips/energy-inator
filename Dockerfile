@@ -17,7 +17,7 @@ WORKDIR /app
 COPY --chown=$MAMBA_USER:$MAMBA_USER . /app
 
 RUN pip install --no-deps --no-cache-dir -e . \
-    && mkdir -p /app/output /tmp/psi4_scratch
+    && mkdir -p /app/output /tmp/psi4_scratch /var/tmp/psi4_scratch
 
 ENV PSI_SCRATCH=/tmp/psi4_scratch \
     PYTHONUNBUFFERED=1 \

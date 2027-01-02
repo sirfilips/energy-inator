@@ -78,3 +78,10 @@ def test_compute_pairwise_rmsd_matrix():
         assert matrix[1][1] == 0.0
         assert matrix[0][1] == matrix[1][0]
         assert matrix[0][1] >= 0.0
+
+
+def test_generate_conformers_preserves_polar_rotamers_without_heavy_atom_pruning():
+    """Dopamine must retain all requested raw ETKDGv3 embeddings before all-atom post-FF dedup."""
+    mol, _, _ = prepare_molecule("NCCc1ccc(O)c(O)c1")
+    confs = generate_conformers_rdkit(mol, n_conformers=30, rmsd_threshold=0.2, random_seed=42)
+    assert len(confs) == 30

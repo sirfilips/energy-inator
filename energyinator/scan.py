@@ -1,6 +1,8 @@
 """1D and 2D Dihedral Potential Energy Surface (PES) Scanner for conformational analysis."""
 
+import logging
 import math
+import os
 import numpy as np
 from typing import List, Dict, Any, Tuple, Optional
 from rdkit import Chem
@@ -12,6 +14,8 @@ from energyinator.geometry import (
     mol_from_smiles_and_xyz,
 )
 from energyinator.quantum import run_psi4_calculation
+
+logger = logging.getLogger("energyinator")
 
 
 def run_dihedral_scan(
@@ -39,67 +43,83 @@ def run_dihedral_scan(
     raw_energies = []
     xyz_list = []
 
-    eng = engine.lower()
+    eng = engine.lower().strip()
+    if eng not in ("mmff94", "mmff94s", "uff", "psi4"):
+        raise ValueError(
+            f"Unsupported scan engine: '{engine}'. Supported engines: mmff94, mmff94s, uff, psi4."
+        )
 
     # Pre-calculate MMFF molecule properties once if applicable
     mmff_props = None
-    if eng == "mmff94":
-        mmff_props = AllChem.MMFFGetMoleculeProperties(base_mol)
+    if eng in ("mmff94", "mmff94s"):
+        variant = "MMFF94s" if eng == "mmff94s" else "MMFF94"
+        mmff_props = AllChem.MMFFGetMoleculeProperties(base_mol, mmffVariant=variant)
 
-    for deg in angles:
-        mol_step = Chem.Mol(base_mol)
-        conf = mol_step.GetConformer(0)
-        rdMolTransforms.SetDihedralDeg(conf, a1, a2, a3, a4, float(deg))
+    if eng == "psi4":
+        if relaxed:
+            logger.warning(
+                "Psi4 dihedral scans currently evaluate rigid single-point energies (sp_only=True); "
+                "reporting relaxed=False."
+            )
+        from energyinator.quantum import setup_psi4, close_psi4, cleanup_psi4_residual_files
+        setup_psi4(basis=psi4_basis)
 
-        if eng == "mmff94":
-            if mmff_props is not None:
-                ff = AllChem.MMFFGetMoleculeForceField(mol_step, mmff_props, confId=0)
+    try:
+        for deg in angles:
+            mol_step = Chem.Mol(base_mol)
+            conf = mol_step.GetConformer(0)
+            rdMolTransforms.SetDihedralDeg(conf, a1, a2, a3, a4, float(deg))
+
+            if eng in ("mmff94", "mmff94s"):
+                if mmff_props is not None:
+                    ff = AllChem.MMFFGetMoleculeForceField(mol_step, mmff_props, confId=0)
+                    if ff is not None:
+                        if relaxed:
+                            ff.MMFFAddTorsionConstraint(a1, a2, a3, a4, False, float(deg), float(deg), 1000.0)
+                            ff.Minimize(maxIts=250)
+                        energy_kcal = ff.CalcEnergy()
+                    else:
+                        energy_kcal = np.nan
+                else:
+                    energy_kcal = np.nan
+                raw_energies.append(energy_kcal)
+                xyz_list.append(Chem.MolToXYZBlock(mol_step))
+
+            elif eng == "uff":
+                ff = AllChem.UFFGetMoleculeForceField(mol_step, confId=0)
                 if ff is not None:
                     if relaxed:
-                        ff.MMFFAddTorsionConstraint(a1, a2, a3, a4, False, float(deg), float(deg), 1000.0)
+                        ff.UFFAddTorsionConstraint(a1, a2, a3, a4, False, float(deg), float(deg), 1000.0)
                         ff.Minimize(maxIts=250)
                     energy_kcal = ff.CalcEnergy()
                 else:
                     energy_kcal = np.nan
-            else:
-                energy_kcal = np.nan
-            raw_energies.append(energy_kcal)
-            xyz_list.append(Chem.MolToXYZBlock(mol_step))
+                raw_energies.append(energy_kcal)
+                xyz_list.append(Chem.MolToXYZBlock(mol_step))
 
-        elif eng == "uff":
-            ff = AllChem.UFFGetMoleculeForceField(mol_step, confId=0)
-            if ff is not None:
-                if relaxed:
-                    ff.UFFAddTorsionConstraint(a1, a2, a3, a4, False, float(deg), float(deg), 1000.0)
-                    ff.Minimize(maxIts=250)
-                energy_kcal = ff.CalcEnergy()
-            else:
-                energy_kcal = np.nan
-            raw_energies.append(energy_kcal)
-            xyz_list.append(Chem.MolToXYZBlock(mol_step))
-
-        elif eng == "psi4":
-            current_xyz = Chem.MolToXYZBlock(mol_step)
-            xyz_list.append(current_xyz)
-            calc_out = run_psi4_calculation(
-                xyz_block=current_xyz,
-                conf_id=deg,
-                charge=charge,
-                multiplicity=multiplicity,
-                method=psi4_method,
-                basis=psi4_basis,
-                sp_only=True,
-                solvent=solvent,
-                calc_frequencies=False,
-                smiles_label=f"PES_Scan_{deg}deg"
-            )
-            if calc_out is not None:
-                raw_energies.append(calc_out["energy_kcalmol"])
-            else:
-                raw_energies.append(np.nan)
-        else:
-            raw_energies.append(0.0)
-            xyz_list.append(Chem.MolToXYZBlock(mol_step))
+            elif eng == "psi4":
+                current_xyz = Chem.MolToXYZBlock(mol_step)
+                xyz_list.append(current_xyz)
+                calc_out = run_psi4_calculation(
+                    xyz_block=current_xyz,
+                    conf_id=deg,
+                    charge=charge,
+                    multiplicity=multiplicity,
+                    method=psi4_method,
+                    basis=psi4_basis,
+                    sp_only=True,
+                    solvent=solvent,
+                    calc_frequencies=False,
+                    smiles_label=f"PES_Scan_{deg}deg"
+                )
+                if calc_out is not None:
+                    raw_energies.append(calc_out["energy_kcalmol"])
+                else:
+                    raw_energies.append(np.nan)
+    finally:
+        if eng == "psi4":
+            close_psi4()
+            cleanup_psi4_residual_files(os.getcwd())
 
     raw_energies = np.array(raw_energies)
     valid_mask = ~np.isnan(raw_energies)
@@ -115,6 +135,7 @@ def run_dihedral_scan(
     max_barrier = float(np.max(raw_energies[valid_mask]) - min_val)
     min_angle = angles[min_idx]
 
+    effective_relaxed = False if eng == "psi4" else bool(relaxed)
     return {
         "angles": angles,
         "energies_raw": [float(e) if not np.isnan(e) else None for e in raw_energies],
@@ -125,7 +146,7 @@ def run_dihedral_scan(
         "max_barrier_kcalmol": max_barrier,
         "atom_names": (a1, a2, a3, a4),
         "engine": engine,
-        "relaxed": relaxed
+        "relaxed": effective_relaxed
     }
 
 
@@ -149,10 +170,15 @@ def run_2d_dihedral_scan(
     angles_1 = list(range(0, 361, step_deg))
     angles_2 = list(range(0, 361, step_deg))
 
-    eng = engine.lower()
+    eng = engine.lower().strip()
+    if eng not in ("mmff94", "mmff94s", "uff"):
+        raise ValueError(
+            f"Unsupported 2D scan engine: '{engine}'. Supported engines: mmff94, mmff94s, uff."
+        )
     mmff_props = None
-    if eng == "mmff94":
-        mmff_props = AllChem.MMFFGetMoleculeProperties(base_mol)
+    if eng in ("mmff94", "mmff94s"):
+        variant = "MMFF94s" if eng == "mmff94s" else "MMFF94"
+        mmff_props = AllChem.MMFFGetMoleculeProperties(base_mol, mmffVariant=variant)
 
     z_matrix = []
     min_e = float("inf")
@@ -166,7 +192,7 @@ def run_2d_dihedral_scan(
             rdMolTransforms.SetDihedralDeg(conf, a1, a2, a3, a4, float(deg1))
             rdMolTransforms.SetDihedralDeg(conf, b1, b2, b3, b4, float(deg2))
 
-            if eng == "mmff94":
+            if eng in ("mmff94", "mmff94s"):
                 if mmff_props is not None:
                     ff = AllChem.MMFFGetMoleculeForceField(mol_step, mmff_props, confId=0)
                     if ff is not None:
@@ -179,7 +205,7 @@ def run_2d_dihedral_scan(
                         e_val = np.nan
                 else:
                     e_val = np.nan
-            elif eng == "uff":
+            else:
                 ff = AllChem.UFFGetMoleculeForceField(mol_step, confId=0)
                 if ff is not None:
                     if relaxed:
@@ -189,8 +215,6 @@ def run_2d_dihedral_scan(
                     e_val = ff.CalcEnergy()
                 else:
                     e_val = np.nan
-            else:
-                e_val = 0.0
 
             if not np.isnan(e_val) and e_val < min_e:
                 min_e = e_val

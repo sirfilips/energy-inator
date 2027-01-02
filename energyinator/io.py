@@ -39,7 +39,7 @@ def save_conformer_xyz(output_dir: str, conf: ConformerResult, timestamp: str) -
     filepath = os.path.join(output_dir, filename)
 
     with open(filepath, "w", encoding="utf-8") as f:
-        f.write(conf.xyz_optimized.strip() + "\n")
+        f.write((conf.xyz_optimized or conf.xyz_initial or "").strip() + "\n")
 
     conf.output_path = filepath
     return filepath
@@ -92,6 +92,7 @@ def export_results_excel(output_dir: str, conformers: List[ConformerResult], tim
             "HOMO_eV": c.homo_ev,
             "LUMO_eV": c.lumo_ev,
             "Gap_eV": c.gap_ev,
+            "Spin_S2": getattr(c, "spin_s2", None),
             "FF_Energy_kcalmol": c.ff_energy,
             "Delta_FF_kcalmol": c.delta_ff_kcalmol,
             "XYZ_File": xyz_name
@@ -99,8 +100,12 @@ def export_results_excel(output_dir: str, conformers: List[ConformerResult], tim
         rows.append(row)
 
     df = pd.DataFrame(rows)
-    # Sort by Delta E ascending (ground state first) only when Delta E is populated
-    if "Delta_E_kcalmol" in df.columns and not df.empty and df["Delta_E_kcalmol"].notna().any():
+    if "Spin_S2" in df.columns and df["Spin_S2"].isna().all():
+        df = df.drop(columns=["Spin_S2"])
+    # Sort by Delta G when available for all conformers (matching calculate_thermodynamics), else Delta E
+    if "Delta_G_kcalmol" in df.columns and not df.empty and df["Delta_G_kcalmol"].notna().all():
+        df = df.sort_values(by="Delta_G_kcalmol", ascending=True)
+    elif "Delta_E_kcalmol" in df.columns and not df.empty and df["Delta_E_kcalmol"].notna().any():
         df = df.sort_values(by="Delta_E_kcalmol", ascending=True)
 
     excel_path = os.path.join(output_dir, f"conformers_energies_{timestamp}.xlsx")

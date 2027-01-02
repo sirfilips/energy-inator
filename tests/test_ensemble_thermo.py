@@ -44,6 +44,16 @@ def test_calculate_ensemble_observables():
     # Free energy term: -T * S / 1000 = -298.15 * 1.377 / 1000 = -0.41 kcal/mol
     expected_g = -(298.15 * expected_s) / 1000.0
     assert math.isclose(obs["conformational_free_energy_kcalmol"], expected_g, abs_tol=0.05)
+    assert math.isclose(obs["conformational_entropy_term_kcalmol"], expected_g, abs_tol=0.05)
+
+
+def test_calculate_ensemble_observables_total_gibbs():
+    c1 = ConformerResult(conf_id=0, ff_energy=1.0, delta_dft_kcalmol=0.0, boltzmann_pop=75.0, dipole_debye=1.0, homo_ev=-6.0, lumo_ev=-1.0, gap_ev=5.0)
+    c2 = ConformerResult(conf_id=1, ff_energy=1.5, delta_dft_kcalmol=1.0, boltzmann_pop=25.0, dipole_debye=2.0, homo_ev=-6.0, lumo_ev=-1.0, gap_ev=5.0)
+    obs = calculate_ensemble_observables([c1, c2], temperature_k=298.15)
+    assert obs["conformational_gibbs_total_kcalmol"] is not None
+    expected_total = 0.25 + obs["conformational_entropy_term_kcalmol"]
+    assert math.isclose(obs["conformational_gibbs_total_kcalmol"], expected_total, abs_tol=0.005)
 
 
 def test_calculate_ensemble_observables_statistical_weight():

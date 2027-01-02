@@ -145,6 +145,12 @@ def parse_args():
         help="Implicit solvent (PCM model, e.g., water, chloroform, dmso, methanol, toluene)."
     )
     parser.add_argument(
+        "--sp-solvent",
+        type=str,
+        default=None,
+        help="Optional implicit solvent override for Opt // SP refinement (enables gas-phase Opt // IEFPCM SP)."
+    )
+    parser.add_argument(
         "--frequencies",
         action="store_true",
         help="Compute vibrational frequencies and thermal corrections (Gibbs, ZPVE, Entropy) on the ground state."
@@ -258,8 +264,19 @@ def print_summary(res):
     print(f"Level of theory: {res.method.upper()} / {res.basis}")
     if getattr(res, "opt_method", None) and getattr(res, "opt_basis", None):
         print(f"Geometry opt level: {res.opt_method.upper()} / {res.opt_basis} (Opt // SP)")
-    if res.solvent:
+    opt_solv = getattr(res, "opt_solvent", None)
+    sp_solv = getattr(res, "sp_solvent", None)
+    if opt_solv or sp_solv:
+        if sp_solv and sp_solv != opt_solv:
+            print(f"Solvation (PCM): Opt={opt_solv or 'gas'} // SP={sp_solv}")
+        elif res.solvent:
+            print(f"Solvation (PCM): {res.solvent.capitalize()}")
+    elif res.solvent:
         print(f"Solvation (PCM): {res.solvent.capitalize()}")
+    if getattr(res, "solvent_fallback_occurred", False):
+        print("WARNING: PCMSolver failed on at least one conformer (gas-phase fallback occurred).")
+    if res.spin_multiplicity > 1 and res.conformers and getattr(res.conformers[0], "spin_s2", None) is not None:
+        print(f"Ground-state <S^2>: {res.conformers[0].spin_s2:.6f}")
     print(f"Force field: {res.force_field.upper()}")
     if getattr(res, "calculation_mode", "search") == "direct":
         print(f"Requested conformers: {res.total_generated} | Calculated DFT: {res.calculated_dft}")
@@ -358,6 +375,7 @@ def main():
             enable_checkpoint=not args.no_checkpoint,
             sp_only=args.sp_only,
             solvent=args.solvent,
+            sp_solvent=args.sp_solvent,
             calc_frequencies=args.frequencies,
             charge=args.charge,
             multiplicity=args.multiplicity,
@@ -385,6 +403,7 @@ def main():
         print(f"Starting batch processing for {len(smiles_list)} molecules...")
         for idx, smi in enumerate(smiles_list, 1):
             print(f"\n[{idx}/{len(smiles_list)}] Processing SMILES: {smi}")
+            mol_output_dir = os.path.join(args.output_dir, f"mol_{idx:03d}") if args.output_dir else None
             config = CalculationConfig(
                 smiles=smi,
                 n_conformers=args.n_conformers,
@@ -410,6 +429,7 @@ def main():
                 enable_checkpoint=not args.no_checkpoint,
                 sp_only=args.sp_only,
                 solvent=args.solvent,
+                sp_solvent=args.sp_solvent,
                 calc_frequencies=args.frequencies,
                 freq_top_n=args.freq_top_n,
                 charge=args.charge,
@@ -417,7 +437,7 @@ def main():
                 temperature_k=args.temp,
                 random_seed=args.seed,
                 allow_method_fallback=not args.strict_method,
-                output_dir=args.output_dir
+                output_dir=mol_output_dir
             )
             try:
                 res = run_pipeline(config)
@@ -459,6 +479,7 @@ def main():
         enable_checkpoint=not args.no_checkpoint,
         sp_only=args.sp_only,
         solvent=args.solvent,
+        sp_solvent=args.sp_solvent,
         calc_frequencies=args.frequencies,
         freq_top_n=args.freq_top_n,
         charge=args.charge,

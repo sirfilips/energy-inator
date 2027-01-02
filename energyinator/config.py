@@ -38,6 +38,7 @@ class CalculationConfig:
     enable_checkpoint: bool = True  # Per-conformer checkpoint/resume inside output_dir/checkpoints
     sp_only: bool = False  # Single Point only (faster) vs full geometry optimization
     solvent: Optional[str] = None  # Implicit solvent (PCM): None / "gas", "water", "chloroform", "dmso", etc.
+    sp_solvent: Optional[str] = None  # Optional solvent override for SP refinement (enables Opt(gas) // SP(IEFPCM))
     calc_frequencies: bool = False  # Compute vibrational frequencies and Gibbs free energy (G)
     freq_top_n: int = 1  # How many top conformers to compute frequencies for (default: 1, global min)
     allow_method_fallback: bool = True  # Allow fallback to wb97x-d if external dftd3 is unavailable

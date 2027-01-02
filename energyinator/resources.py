@@ -106,7 +106,9 @@ def recommend_psi4_worker_profile(
     heavy = (
         stage_l in ("sp_refine", "direct_sp_refine", "freq", "direct_freq")
         or "tz" in basis_l
+        or "qz" in basis_l
         or "aug" in basis_l
+        or "+" in basis_l
         or "def2-svp" in basis_l
         or "mp2" in method_l
     )

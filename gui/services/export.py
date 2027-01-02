@@ -137,7 +137,18 @@ def create_zip_bundle(res: CalculationResult) -> bytes:
             f"Requested Method: {getattr(res, 'requested_method', None) or res.method}"
             + (" (fallback occurred)" if getattr(res, "method_fallback_occurred", False) else ""),
             f"Force Field: {res.force_field.upper()}",
-            f"PCM Solvent: {res.solvent if res.solvent else 'Gas phase (Vacuum)'}",
+            f"PCM Solvent: {res.solvent if res.solvent else 'Gas phase (Vacuum)'}"
+            + (" (WARNING: gas-phase fallback occurred)" if getattr(res, "solvent_fallback_occurred", False) else ""),
+            *(
+                [f"Opt // SP Solvents: Opt={getattr(res, 'opt_solvent', None) or 'gas'} // SP={getattr(res, 'sp_solvent', None) or 'gas'}"]
+                if getattr(res, "opt_method", None)
+                else []
+            ),
+            *(
+                [f"Ground-State <S^2>: {res.conformers[0].spin_s2:.6f}"]
+                if res.spin_multiplicity > 1 and res.conformers and getattr(res.conformers[0], "spin_s2", None) is not None
+                else []
+            ),
             f"Temperature: {getattr(res, 'temperature_k', 298.15):.2f} K | Random Seed: {getattr(res, 'random_seed', None)}",
             f"Input/Generated conformers: {res.total_generated} | DFT calculated: {res.calculated_dft} | DFT unique: {res.unique_dft}",
             f"Lowest Energy: {res.min_energy_hartree:.6f} Eh ({res.min_energy_kcalmol:.2f} kcal/mol)",

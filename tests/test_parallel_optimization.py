@@ -253,5 +253,50 @@ def test_overhead_aware_scheduling_and_worker_profile():
     # Heavy stages (SP refinement, freq, def2-SVP, TZ, MP2) request >=1536 MB & >=2 tpw on >=4 cores
     min_mb, tpw = recommend_psi4_worker_profile("sp_refine", "def2-SVP", "wb97x-d", total_threads=6)
     assert min_mb == 1536 and tpw == 2
+    min_mb_diff, tpw_diff = recommend_psi4_worker_profile("opt", "6-311+G(d,p)", "b3lyp", total_threads=6)
+    assert min_mb_diff == 1536 and tpw_diff == 2
     min_mb_opt, tpw_opt = recommend_psi4_worker_profile("opt", "6-31G(d)", "b3lyp", total_threads=6)
     assert min_mb_opt == 1024 and tpw_opt == 1
+
+
+def test_worker_init_resolves_relative_paths_before_chdir(tmp_path, monkeypatch):
+    """Relative scratch/log dirs must be resolved to absolute paths before worker os.chdir()."""
+    import os
+    import types
+    import sys
+    import energyinator.worker as worker_mod
+
+    orig_cwd = os.getcwd()
+    captured = {}
+
+    fake_quantum = types.ModuleType("energyinator.quantum")
+
+    def fake_setup_psi4(memory, threads, basis, log_file=None, scratch_dir=None):
+        captured["log_file"] = log_file
+        captured["scratch_dir"] = scratch_dir
+        captured["cwd_during_setup"] = os.getcwd()
+
+    def fake_close_psi4():
+        pass
+
+    fake_quantum.setup_psi4 = fake_setup_psi4
+    fake_quantum.close_psi4 = fake_close_psi4
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setitem(sys.modules, "energyinator.quantum", fake_quantum)
+    try:
+        worker_mod._init_psi4_worker(
+            base_scratch_dir="rel_scratch",
+            threads_per_worker=1,
+            memory_per_worker="1024 MB",
+            basis="6-31G(d)",
+            log_dir="rel_logs",
+        )
+        assert captured["log_file"] is not None
+        assert os.path.isabs(captured["log_file"])
+        assert os.path.isabs(captured["scratch_dir"])
+        assert os.path.isdir(os.path.dirname(captured["log_file"]))
+        assert os.path.abspath(captured["cwd_during_setup"]) == os.path.abspath(captured["scratch_dir"])
+    finally:
+        os.chdir(orig_cwd)
+        worker_mod._WORKER_STATE.clear()

@@ -5,6 +5,26 @@ All notable changes to **Energyinator** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2027-01-02
+
+### Added
+- **Native `Opt(gas) // SP(IEFPCM)` Solvation (`energyinator/cli.py`, `energyinator/config.py`, `energyinator/pipeline.py`, `gui/components/sidebar.py`, `energyinator/export_chem.py`)**: Added `--sp-solvent` to evaluate implicit IEFPCM solvation strictly at the single-point refinement stage (avoiding expensive finite-difference `PCMSolver` gradients) and recorded `opt_solvent`/`sp_solvent` in `calculation_recipe.json`.
+- **`def2-TZVP` Accuracy Tier & Phase B JCIM Suite (`benchmarks/run_phase_b_jcim.py`, `benchmarks/run_case_studies.py`)**: Added reproducible `ωB97X-D/def2-TZVP//B3LYP/6-31G(d)` accuracy benchmarking, clean `CREST 3.0.2` + symmetric Top-5 DFT refinement on ibuprofen, and 5-class / 8-run chemical case studies (including L-lactate anion in gas/water and 5-conformer open-shell 2-hydroxyethyl radical).
+- **UHF Spin Contamination Diagnostics (`energyinator/quantum.py`, `energyinator/cli.py`, `gui/components/hero_summary.py`, `gui/tabs/tab_export.py`)**: Computed `spin_s2` and `spin_s2_ideal` from wavefunction overlap matrices with a zeroed-MO norm guard (`< 1e-8`) and surfaced `<S²>` across CLI summaries, hero summary, and export tables.
+- **Correlated Freeze-Core & Scan/Docker Enhancements (`energyinator/quantum.py`, `energyinator/scan.py`, `Dockerfile`)**: Enabled automatic `freeze_core=True` for correlated methods (`mp2`, `ccsd`, `b2plyp`, `dsd-`), added `mmff94s` force-field support in torsional scans, and added `/var/tmp/psi4_scratch` in `Dockerfile`.
+
+### Changed
+- **Direct Energy Mode Stoichiometry Guards (`energyinator/analysis.py`)**: Suppressed relative `ΔE` and Boltzmann populations when explicit structures in Direct Energy Mode differ in stoichiometry, charge, or spin multiplicity.
+- **External QM Export Normalization (`energyinator/export_chem.py`)**: Added explicit ORCA 5 auxiliary RI basis sets (`def2/J` for `def2-*` DFT, `AutoAux` for Pople DFT and `RI-MP2`) and compact whitespace-free Gaussian `%mem` formatting (e.g., `%mem=8GB`).
+- **Benchmark Provenance & Plotting (`benchmarks/datasets.py`, `benchmarks/plot_results.py`)**: Pinned the cyclohexane chair–twist-boat electronic reference (`5.970 kcal/mol`) to Stylianakis *et al.* (2023, `10.1007/s10822-023-00513-5`), preferred cold-start timings in plots, and removed the misleading `0.5` reference line from Fig. 5B.
+- **Expanded Windows Offline CI (`.github/workflows/ci.yml`)**: Included offline tests from `tests/test_parallel_optimization.py` and `tests/test_quantum.py` in the `windows-unit` job.
+
+### Fixed
+- **Worker Path Resolution (`energyinator/worker.py`)**: Resolved relative `scratch_dir` and `log_dir` to absolute paths before per-PID worker `os.chdir()`.
+- **Cross-Phase & Partial-Fallback Thermochemical Integrity (`energyinator/pipeline.py`)**: Dropped partial gas-phase PCM fallback conformers via `_filter_partial_pcm_fallbacks()` so gas and IEFPCM Hartree energies are never mixed; suppressed `enthalpy_hartree` under cross-phase `Opt(gas) // SP(IEFPCM)`; fixed Gibbs-reordering `min_energy`/`max_energy` inversion in search and direct modes; preserved `dipole_debye` when SP refinement returns `None`; fixed `xtb_used` false positive and warned when `sp_solvent` is set without `sp_refinement`.
+- **Psi4 State & File Hygiene (`energyinator/quantum.py`, `energyinator/scan.py`)**: Called `psi4.core.clean_variables()` alongside `clean_options()`; wrapped `generate_orbital_cube()` and Psi4 dihedral scans with `setup_psi4()`/`close_psi4()`/`cleanup_psi4_residual_files()`; replaced silent `0.0` energy fallback on invalid scan engines with `ValueError`.
+- **GUI & CLI Robustness (`gui/components/sidebar.py`, `gui/services/runner.py`, `gui/tabs/tab_3d.py`, `energyinator/cli.py`, `energyinator/xtb.py`, `energyinator/resources.py`, `energyinator/benchmark.py`, `energyinator/io.py`)**: Fixed `Opt(Water)//SP(Gas)` mapping (`"None / Gas Phase"` → `"gas"`), added `min_value=1.0` on temperature, terminated full child process trees via `psutil` on Stop, isolated CLI batch `-f -o` outputs into `mol_001/`, `mol_002/`, ..., fixed orbital cube cache keys and `None` checks, added `"h2o": "water"` in `xtb.py` and `"qz"` in `resources.py`.
+
 ## [1.3.0] - 2026-12-30
 
 ### Added
